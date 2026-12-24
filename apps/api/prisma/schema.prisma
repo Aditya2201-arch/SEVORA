@@ -52,6 +52,7 @@ model User {
   id             String      @id @default(cuid())
   phone          String      @unique
   phoneVerified  Boolean     @default(false)
+  activeRole     RoleType    @default(CUSTOMER)
   displayName    String?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt

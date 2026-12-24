@@ -26,7 +26,7 @@ export class OrdersService {
     if (!address) throw new NotFoundException("Address not found");
 
     const kitchen = await this.prisma.kitchen.findFirst({
-      where: { id: dto.kitchenId, online: true, paused: false },
+      where: { id: dto.kitchenId, ownerId: { not: customerId }, online: true, paused: false },
     });
     if (!kitchen) throw new NotFoundException("Kitchen is not currently available");
 

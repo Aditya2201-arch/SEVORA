@@ -1,0 +1,2 @@
+ALTER TABLE "User"
+ADD COLUMN "activeRole" "RoleType" NOT NULL DEFAULT 'CUSTOMER';

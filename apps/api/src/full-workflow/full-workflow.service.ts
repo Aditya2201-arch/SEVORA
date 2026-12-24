@@ -111,8 +111,27 @@ export class FullWorkflowService {
     if (Number.isNaN(scheduledAt.getTime()) || scheduledAt <= new Date()) {
       throw new ConflictException("Scheduled time must be in the future");
     }
-    const kitchen = await this.prisma.kitchen.findUnique({ where: { id: dto.kitchenId } });
+    const [kitchen, address] = await Promise.all([
+      this.prisma.kitchen.findFirst({
+        where: { id: dto.kitchenId, ownerId: { not: customerId } },
+      }),
+      this.prisma.address.findFirst({
+        where: { id: dto.addressId, userId: customerId },
+      }),
+    ]);
     if (!kitchen) throw new NotFoundException("Kitchen not found");
+    if (!address) throw new NotFoundException("Address not found");
+    const dishIds = dto.items.map((item) => item.dishId);
+    const dishes = await this.prisma.dish.findMany({
+      where: {
+        id: { in: dishIds },
+        kitchenId: dto.kitchenId,
+        active: true,
+      },
+    });
+    if (dishes.length !== new Set(dishIds).size) {
+      throw new ConflictException("Scheduled order contains unavailable dishes");
+    }
     const quantity = dto.items.reduce((sum, item) => sum + item.quantity, 0);
     const foodPaise = quantity * 4570;
     const order = await this.prisma.order.create({
@@ -152,7 +171,21 @@ export class FullWorkflowService {
     });
   }
 
-  async proposeCustomOffer(kitchenId: string, requestId: string, dto: CustomOfferDto) {
+  async proposeCustomOffer(
+    userId: string,
+    kitchenId: string,
+    requestId: string,
+    dto: CustomOfferDto,
+  ) {
+    const [kitchen, request] = await Promise.all([
+      this.prisma.kitchen.findFirst({ where: { id: kitchenId, ownerId: userId } }),
+      this.prisma.customRequest.findUnique({ where: { id: requestId } }),
+    ]);
+    if (!kitchen) throw new NotFoundException("Kitchen not found");
+    if (!request) throw new NotFoundException("Custom meal request not found");
+    if (request.customerId === userId) {
+      throw new ConflictException("A kitchen cannot make an offer on its owner's request");
+    }
     return this.prisma.customOffer.create({
       data: {
         customRequestId: requestId,
@@ -165,6 +198,32 @@ export class FullWorkflowService {
 
   async createGroupOrder(customerId: string, dto: GroupOrderDto) {
     if (dto.participantCount < 2) throw new ConflictException("At least two participants are required");
+    const [kitchen, address] = await Promise.all([
+      this.prisma.kitchen.findFirst({
+        where: {
+          id: dto.kitchenId,
+          ownerId: { not: customerId },
+          online: true,
+          paused: false,
+        },
+      }),
+      this.prisma.address.findFirst({
+        where: { id: dto.addressId, userId: customerId },
+      }),
+    ]);
+    if (!kitchen) throw new NotFoundException("Kitchen is not available for customer orders");
+    if (!address) throw new NotFoundException("Address not found");
+    const dishIds = dto.items.map((item) => item.dishId);
+    const dishes = await this.prisma.dish.findMany({
+      where: {
+        id: { in: dishIds },
+        kitchenId: dto.kitchenId,
+        active: true,
+      },
+    });
+    if (dishes.length !== new Set(dishIds).size) {
+      throw new ConflictException("Group order contains unavailable dishes");
+    }
     const type = dto.participantCount === 2 ? "DUO" : "GROUP";
     const quantity = dto.items.reduce((sum, item) => sum + item.quantity, 0);
     const foodPaise = quantity * 4100;

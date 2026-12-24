@@ -46,6 +46,8 @@ In test/development mode, OTP request returns `testOtp: "123456"`. It is never r
 
 Kitchen profile and menu endpoints require an active `KITCHEN` role. Document verification endpoints require an active `ADMIN` role.
 
+Switching from the kitchen role to another active role marks the owner's kitchen offline. Role-protected endpoints also verify that the role in the access token still matches the user's current active role. Customer catalog queries exclude the customer's own kitchen, and standard, scheduled, and group order creation reject orders targeting it.
+
 ## Customer and order endpoints
 
 - `GET /api/catalog/dishes`

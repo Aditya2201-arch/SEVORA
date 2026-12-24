@@ -110,8 +110,7 @@ export class AuthService {
       });
     });
 
-    const activeRoles = user.roles.filter((role) => role.status === RoleStatus.ACTIVE);
-    const activeRole = activeRoles[0]?.role ?? RoleType.CUSTOMER;
+    const activeRole = user.activeRole;
     const roleTypes = user.roles.map((role) => role.role);
     const accessToken = await this.jwt.signAsync({
       sub: user.id,
@@ -152,8 +151,11 @@ export class AuthService {
       where: { id: session.id },
       data: { revokedAt: new Date() },
     });
-    const activeRoles = session.user.roles.filter((role) => role.status === RoleStatus.ACTIVE);
-    const activeRole = activeRoles[0]?.role ?? RoleType.CUSTOMER;
+    const currentUser = await this.prisma.user.findUniqueOrThrow({
+      where: { id: session.userId },
+      select: { activeRole: true },
+    });
+    const activeRole = currentUser.activeRole;
     const accessToken = await this.jwt.signAsync({
       sub: session.user.id,
       activeRole,

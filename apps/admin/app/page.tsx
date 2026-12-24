@@ -5,9 +5,9 @@ import { useMemo, useState } from "react";
 type Role = "Customer" | "Home Kitchen" | "Rider" | "Admin";
 
 const dishes = [
-  { name: "Aloo Puri", kitchen: "Garhwali Rasoi", price: 65, left: 8, mode: "Ready Now", image: "AP", prep: "25 min" },
-  { name: "Dal Chawal", kitchen: "Pahadi Maa", price: 65, left: 4, mode: "Made to Order", image: "DC", prep: "50 min" },
-  { name: "Kafuli", kitchen: "Mountain Kitchen", price: 65, left: 6, mode: "Made to Order", image: "KA", prep: "45 min" },
+  { name: "Aloo Puri", kitchen: "Garhwali Rasoi", price: 65, left: 8, mode: "Ready Now", image: "AP", prep: "25 min", ownKitchen: true },
+  { name: "Dal Chawal", kitchen: "Pahadi Maa", price: 65, left: 4, mode: "Made to Order", image: "DC", prep: "50 min", ownKitchen: false },
+  { name: "Kafuli", kitchen: "Mountain Kitchen", price: 65, left: 6, mode: "Made to Order", image: "KA", prep: "45 min", ownKitchen: false },
 ];
 
 export default function Home() {
@@ -16,7 +16,7 @@ export default function Home() {
   const [toast, setToast] = useState("");
   const [orderView, setOrderView] = useState("available");
   const [riderOnline, setRiderOnline] = useState(false);
-  const [kitchenOnline, setKitchenOnline] = useState(true);
+  const [kitchenOnline, setKitchenOnline] = useState(false);
   const [paused, setPaused] = useState(false);
   const [participants, setParticipants] = useState(2);
 
@@ -30,10 +30,20 @@ export default function Home() {
     window.setTimeout(() => setToast(""), 2600);
   }
 
+  function changeRole(nextRole: Role) {
+    if (nextRole !== "Home Kitchen" && kitchenOnline) {
+      setKitchenOnline(false);
+      if (nextRole === "Customer") {
+        notify("Your kitchen is now offline while you’re in Customer mode.");
+      }
+    }
+    setRole(nextRole);
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <button className="brand" onClick={() => setRole("Customer")} aria-label="SEVORA home">
+        <button className="brand" onClick={() => changeRole("Customer")} aria-label="SEVORA home">
           <span className="brand-mark">S</span>
           <span>SEVORA</span>
         </button>
@@ -42,7 +52,7 @@ export default function Home() {
             <button
               key={item}
               className={role === item ? "nav-item active" : "nav-item"}
-              onClick={() => setRole(item)}
+              onClick={() => changeRole(item)}
             >
               <span className="nav-dot" />
               {item}
@@ -138,7 +148,7 @@ function CustomerView({
 
       {orderView === "available" && (
         <div className="grid-three">
-          {dishes.map((dish) => (
+          {dishes.filter((dish) => !dish.ownKitchen).map((dish) => (
             <article className="dish-card" key={dish.name}>
               <div className={`dish-art art-${dish.image}`}><span>{dish.image}</span></div>
               <div className="dish-content">
@@ -164,7 +174,7 @@ function CustomerView({
         <div className="panel">
           <h2>Schedule a meal</h2>
           <div className="form-grid">
-            <label>Kitchen<select defaultValue="Garhwali Rasoi"><option>Garhwali Rasoi</option><option>Pahadi Maa</option></select></label>
+            <label>Kitchen<select defaultValue="Pahadi Maa"><option>Pahadi Maa</option><option>Mountain Kitchen</option></select></label>
             <label>Dish<select defaultValue="Aloo Puri"><option>Aloo Puri</option><option>Dal Chawal</option></select></label>
             <label>Date<input type="date" defaultValue="2026-12-25" /></label>
             <label>Time<input type="time" defaultValue="19:30" /></label>

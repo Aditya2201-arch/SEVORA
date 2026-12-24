@@ -87,11 +87,19 @@ export class RolesService {
     if (!assignment || assignment.status !== RoleStatus.ACTIVE) {
       throw new ForbiddenException("Role is not active");
     }
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: { roles: true },
+    const user = await this.prisma.$transaction(async (tx) => {
+      if (roleType !== RoleType.KITCHEN) {
+        await tx.kitchen.updateMany({
+          where: { ownerId: userId },
+          data: { online: false },
+        });
+      }
+      return tx.user.update({
+        where: { id: userId },
+        data: { activeRole: roleType },
+        include: { roles: true },
+      });
     });
-    if (!user) throw new NotFoundException("User not found");
     const accessToken = await this.jwt.signAsync({
       sub: user.id,
       activeRole: roleType,

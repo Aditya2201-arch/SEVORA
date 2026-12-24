@@ -21,6 +21,14 @@ export class RolesGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<{
       user: { sub: string; activeRole: RoleType };
     }>();
+    const user = await this.prisma.user.findUnique({
+      where: { id: request.user.sub },
+      select: { activeRole: true },
+    });
+    if (!user || user.activeRole !== request.user.activeRole) {
+      throw new ForbiddenException("The selected role is no longer active");
+    }
+
     const assignment = await this.prisma.userRole.findUnique({
       where: {
         userId_role: {

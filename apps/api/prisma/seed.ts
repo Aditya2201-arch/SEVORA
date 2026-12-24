@@ -23,6 +23,7 @@ async function main(): Promise<void> {
       phone: "+919999999000",
       phoneVerified: true,
       displayName: "Fake SEVORA Admin",
+      activeRole: RoleType.ADMIN,
       roles: {
         create: { role: RoleType.ADMIN, status: RoleStatus.ACTIVE },
       },

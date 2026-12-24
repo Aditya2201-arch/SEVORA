@@ -62,11 +62,12 @@ export class FullWorkflowController {
   @Roles(RoleType.KITCHEN)
   @UseGuards(RolesGuard)
   customOffer(
+    @AuthUser() user: AuthenticatedUser,
     @Param("kitchenId") kitchenId: string,
     @Param("requestId") requestId: string,
     @Body() dto: CustomOfferDto,
   ) {
-    return this.workflow.proposeCustomOffer(kitchenId, requestId, dto);
+    return this.workflow.proposeCustomOffer(user.sub, kitchenId, requestId, dto);
   }
 
   @Post("group-orders")
