@@ -115,6 +115,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 .table { display: grid; }
 .table-row { min-height: 58px; display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; align-items: center; border-top: 1px solid var(--line); }
 .table-row span, .table-row b { color: var(--muted); }
+.menu-price-actions, .menu-edit-actions { display: flex; align-items: center; gap: 8px; }
+.menu-edit-actions { flex-wrap: wrap; }
+.menu-edit-actions button { min-height: 34px; padding: 6px 10px; }
+.location-note { margin: 0 0 14px; border-radius: 9px; background: var(--green-soft); color: var(--green); padding: 10px 12px; }
 
 .rider-hero { display: flex; justify-content: space-between; align-items: center; min-height: 110px; margin-bottom: 16px; border-radius: 16px; background: #173729; color: white; padding: 22px; }
 .rider-hero h2 { margin: 5px 0 0; font-family: Georgia, serif; }
@@ -136,6 +140,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 .settings-profile { display: flex; align-items: center; gap: 15px; }
 .settings-profile h2, .settings-profile p { margin: 0; }
 .settings-profile p { margin-top: 5px; color: var(--muted); }
+.name-profile-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 12px; }
+.name-profile-form .setting-select { min-width: 220px; flex: 1; }
 .settings-avatar { width: 58px; height: 58px; display: grid; place-items: center; border-radius: 50%; background: var(--green-soft); color: var(--green); font-size: 24px; font-weight: 800; }
 .settings-help { margin: -5px 0 12px; color: var(--muted); line-height: 1.5; }
 .role-list { display: grid; }
@@ -253,6 +259,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
   .order-option-copy small { font-size: 10px; }
   .order-option-arrow { display: none; }
   .table-row { grid-template-columns: 1fr 1fr; gap: 5px; padding: 10px 0; }
+  .menu-price-actions { flex-wrap: wrap; }
+  .name-profile-form { flex-direction: column; align-items: stretch; }
   .route { grid-template-columns: 1fr; gap: 8px; }
   .route b { transform: rotate(90deg); }
   .metric { min-height: 90px; }

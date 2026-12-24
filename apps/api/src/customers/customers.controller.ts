@@ -37,6 +37,8 @@ export class CustomersController {
         city: dto.city ?? "Srinagar Garhwal",
         state: dto.state ?? "Uttarakhand",
         postalCode: dto.postalCode,
+        latitude: dto.latitude,
+        longitude: dto.longitude,
       },
     });
   }

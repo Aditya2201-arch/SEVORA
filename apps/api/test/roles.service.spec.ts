@@ -5,6 +5,16 @@ import { RolesService } from "../src/roles/roles.service";
 
 describe("RolesService.switchRole", () => {
   const createService = () => {
+    const user = {
+      update: jest.fn().mockResolvedValue({ id: "user-1" }),
+      findUnique: jest.fn().mockResolvedValue({
+        id: "user-1",
+        phone: "+919876543210",
+        displayName: "Aditi",
+        activeRole: RoleType.CUSTOMER,
+        roles: [],
+      }),
+    };
     const transaction = {
       kitchen: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       rider: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -16,6 +26,7 @@ describe("RolesService.switchRole", () => {
       },
     };
     const prisma = {
+      user,
       userRole: {
         findUnique: jest.fn().mockResolvedValue({ status: RoleStatus.ACTIVE }),
       },
@@ -27,7 +38,7 @@ describe("RolesService.switchRole", () => {
       signAsync: jest.fn().mockResolvedValue("access-token"),
     } as unknown as JwtService;
 
-    return { service: new RolesService(prisma, jwt), transaction };
+    return { service: new RolesService(prisma, jwt), transaction, user };
   };
 
   it.each(["CUSTOMER", "KITCHEN"] as const)(
@@ -50,5 +61,36 @@ describe("RolesService.switchRole", () => {
     await service.switchRole("user-1", "RIDER");
 
     expect(transaction.rider.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("keeps kitchen availability when switching to Rider", async () => {
+    const { service, transaction } = createService();
+
+    await service.switchRole("user-1", "RIDER");
+
+    expect(transaction.kitchen.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("turns kitchen availability off when switching to Customer", async () => {
+    const { service, transaction } = createService();
+
+    await service.switchRole("user-1", "CUSTOMER");
+
+    expect(transaction.kitchen.updateMany).toHaveBeenCalledWith({
+      where: { ownerId: "user-1" },
+      data: { online: false },
+    });
+  });
+
+  it("trims and saves the signed-in user's name", async () => {
+    const { service, user } = createService();
+
+    await expect(service.updateProfile("user-1", "  Aditi  ")).resolves.toMatchObject({
+      displayName: "Aditi",
+    });
+    expect(user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { displayName: "Aditi" },
+    });
   });
 });

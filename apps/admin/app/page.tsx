@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { WelcomeFlow } from "./welcome-flow";
 import { searchDishCatalog, type DishReference } from "./dish-catalog";
 import { RiderView } from "./rider-view";
@@ -34,6 +34,8 @@ interface CustomerAddress {
   line1: string;
   city: string;
   postalCode: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
 }
 
 interface UserSession {
@@ -60,7 +62,17 @@ interface CatalogDishResponse {
   portionsLeft: number;
   preparationMode: string;
   prepTimeMinutes: number;
-  kitchen: { id: string; name: string; online?: boolean; paused?: boolean };
+  kitchen: {
+    id: string;
+    name: string;
+    online?: boolean;
+    paused?: boolean;
+  };
+}
+
+interface CustomerLocation {
+  latitude: number;
+  longitude: number;
 }
 
 function mapCatalogDish(dish: CatalogDishResponse): DishListing {
@@ -106,6 +118,7 @@ export default function Home() {
   const [orderView, setOrderView] = useState("available");
   const [riderOnline, setRiderOnline] = useState(false);
   const [kitchenOnline, setKitchenOnline] = useState(false);
+  const [kitchenName, setKitchenName] = useState("");
   const [paused, setPaused] = useState(false);
   const [kitchenSetupNeeded, setKitchenSetupNeeded] = useState(false);
   const [participants, setParticipants] = useState(2);
@@ -115,6 +128,9 @@ export default function Home() {
   const [catalog, setCatalog] = useState<DishListing[]>(sampleDishes);
   const [catalogLoadedForSession, setCatalogLoadedForSession] = useState(false);
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
+  const [customerLocation, setCustomerLocation] = useState<CustomerLocation | null>(null);
+  const [locationMessage, setLocationMessage] = useState("");
+  const locationRequestStarted = useRef(false);
 
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
 
@@ -155,7 +171,33 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (session?.activeRole !== "KITCHEN") return;
+    if (!bootstrapped || showWelcome || role !== "Customer" || locationRequestStarted.current) return;
+    locationRequestStarted.current = true;
+    if (!navigator.geolocation) {
+      setLocationMessage("Location is unavailable in this browser. You can still enter a delivery address.");
+      return;
+    }
+
+    setLocationMessage("Requesting location to help with delivery details…");
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setCustomerLocation({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        });
+        setLocationMessage("Location found. We’ll include it with new delivery addresses.");
+      },
+      () => setLocationMessage("Location wasn’t available. You can still enter a delivery address."),
+      { enableHighAccuracy: false, maximumAge: 60000, timeout: 12000 },
+    );
+  }, [bootstrapped, role, showWelcome]);
+
+  useEffect(() => {
+    if (session?.activeRole !== "KITCHEN") {
+      setKitchenName("");
+      return;
+    }
+    setKitchenName("");
     const token = window.sessionStorage.getItem("sevora.accessToken");
     if (!token) return;
     fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/me`, {
@@ -168,10 +210,11 @@ export default function Home() {
         }
         if (!response.ok) throw new Error("Could not load kitchen profile.");
         setKitchenSetupNeeded(false);
-        return (await response.json()) as { online: boolean; paused: boolean };
+        return (await response.json()) as { name: string; online: boolean; paused: boolean };
       })
       .then((kitchen) => {
         if (kitchen) {
+          setKitchenName(kitchen.name);
           setKitchenOnline(kitchen.online);
           setPaused(kitchen.paused);
         }
@@ -291,12 +334,10 @@ export default function Home() {
   }
 
   async function changeRole(nextRole: Role) {
-    if (nextRole !== "Rider" && riderOnline && session?.activeRole === "RIDER") {
+    if ((nextRole === "Customer" || nextRole === "Home Kitchen") && riderOnline && session?.activeRole === "RIDER") {
       const wentOffline = await updateRiderOnline(false);
       if (!wentOffline) return;
-      if (nextRole === "Customer" || nextRole === "Home Kitchen") {
-        notify("Your rider status is now offline.");
-      }
+      notify("Your rider status is now offline.");
     }
 
     const roleTypes: Partial<Record<Role, string>> = {
@@ -304,9 +345,7 @@ export default function Home() {
       "Home Kitchen": "KITCHEN",
       Rider: "RIDER",
     };
-    const roleType = nextRole === "Settings" && (session?.activeRole === "KITCHEN" || session?.activeRole === "RIDER")
-      ? "CUSTOMER"
-      : roleTypes[nextRole];
+    const roleType = roleTypes[nextRole];
     const token = window.sessionStorage.getItem("sevora.accessToken");
     if (roleType && token && session) {
       try {
@@ -331,11 +370,9 @@ export default function Home() {
       }
     }
 
-    if (nextRole !== "Home Kitchen" && kitchenOnline) {
+    if (nextRole === "Customer" && kitchenOnline) {
       setKitchenOnline(false);
-      if (nextRole === "Customer") {
-        notify("Your kitchen is now offline while you’re in Customer mode.");
-      }
+      notify("Your kitchen is now offline while you’re in Customer mode.");
     }
     setRole(nextRole);
   }
@@ -486,9 +523,9 @@ export default function Home() {
           ))}
         </nav>
         <div className="profile-card">
-          <div className="avatar">A</div>
+          <div className="avatar">{session?.displayName?.[0]?.toUpperCase() ?? "S"}</div>
           <div>
-            <strong>{session?.displayName ?? "SEVORA member"}</strong>
+            <strong>{session?.displayName ?? (session ? "Add your name" : "Guest")}</strong>
             <small>{session?.phone ?? "Sign in to sync your account"}</small>
           </div>
         </div>
@@ -502,7 +539,9 @@ export default function Home() {
               <span className="brand-mark topbar-brand-mark" aria-hidden="true">S</span>
               <h1>SEVORA</h1>
             </div>
-            <p className="topbar-context">{role === "Customer" ? "Customer" : `${role} workspace`}</p>
+            <p className="topbar-context">
+              {role === "Customer" ? "Customer" : role === "Home Kitchen" ? kitchenName || "Home Kitchen workspace" : `${role} workspace`}
+            </p>
           </div>
           <div className="top-actions">
             {!session && (
@@ -524,6 +563,7 @@ export default function Home() {
             addresses={addresses}
             setAddresses={setAddresses}
             session={session}
+            customerLocation={customerLocation}
             notify={notify}
             onClose={() => setCartOpen(false)}
             onSignIn={() => setShowWelcome(true)}
@@ -540,6 +580,8 @@ export default function Home() {
             notify={notify}
             participants={participants}
             setParticipants={setParticipants}
+            customerLocation={customerLocation}
+            locationMessage={locationMessage}
           />
         )}
         {role === "Home Kitchen" && kitchenSetupNeeded && session && (
@@ -559,6 +601,7 @@ export default function Home() {
             setOnline={(online) => void updateKitchenOnline(online)}
             paused={paused}
             setPaused={(pausedState) => void updateKitchenPause(pausedState)}
+            onKitchenNameChange={setKitchenName}
             notify={notify}
           />
         )}
@@ -573,6 +616,7 @@ export default function Home() {
         {role === "Settings" && (
           <SettingsView
             session={session}
+            onProfileChange={(displayName) => setSession((current) => current ? { ...current, displayName } : current)}
             notify={notify}
             onLogout={() => {
               window.sessionStorage.removeItem("sevora.accessToken");
@@ -650,10 +694,12 @@ function KitchenSetup({
 
 function SettingsView({
   session,
+  onProfileChange,
   notify,
   onLogout,
 }: {
   session: UserSession | null;
+  onProfileChange: (displayName: string) => void;
   notify: (message: string) => void;
   onLogout: () => void;
 }) {
@@ -666,9 +712,15 @@ function SettingsView({
   const [language, setLanguage] = useState("English");
   const [notifications, setNotifications] = useState(true);
   const [reminders, setReminders] = useState(true);
+  const [nameDraft, setNameDraft] = useState(session?.displayName ?? "");
+  const [savingName, setSavingName] = useState(false);
   const canOpenBackoffice = session?.roles.some(
     (item) => (item.role === "ADMIN" || item.role === "STAFF") && item.status === "ACTIVE",
   ) ?? false;
+
+  useEffect(() => {
+    setNameDraft(session?.displayName ?? "");
+  }, [session?.displayName]);
 
   useEffect(() => {
     const activeRoles = session?.roles
@@ -710,13 +762,70 @@ function SettingsView({
     }
   };
 
+  async function saveName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const token = window.sessionStorage.getItem("sevora.accessToken");
+    const displayName = nameDraft.trim();
+    if (!token || !session) {
+      notify("Sign in to save your name.");
+      return;
+    }
+    if (displayName.length < 2 || displayName.length > 80) {
+      notify("Your name must be between 2 and 80 characters.");
+      return;
+    }
+    setSavingName(true);
+    try {
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/roles/profile`,
+        {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ displayName }),
+        },
+      );
+      const profile = (await response.json()) as { displayName: string; message?: string };
+      if (!response.ok) throw new Error(profile.message ?? "Could not save your name.");
+      onProfileChange(profile.displayName);
+      notify("Your name has been saved.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not save your name.");
+    } finally {
+      setSavingName(false);
+    }
+  }
+
   return (
     <div className="settings-layout">
       <section className="panel settings-profile">
         <div className="settings-avatar">{session?.displayName?.[0]?.toUpperCase() ?? "S"}</div>
         <div>
-          <h2>{session?.displayName ?? "Your SEVORA account"}</h2>
-          <p>{session?.phone ?? "Your phone number will appear after sign-in."}</p>
+          {session?.displayName ? (
+            <h2>{session.displayName}</h2>
+          ) : session ? (
+            <>
+              <h2>Add your name</h2>
+              <p>Tell us what to call you.</p>
+              <form className="name-profile-form" onSubmit={(event) => void saveName(event)}>
+                <label className="setting-select">Your name
+                  <input
+                    autoComplete="name"
+                    minLength={2}
+                    maxLength={80}
+                    required
+                    value={nameDraft}
+                    onChange={(event) => setNameDraft(event.target.value)}
+                  />
+                </label>
+                <button className="primary" type="submit" disabled={savingName || nameDraft.trim().length < 2}>
+                  {savingName ? "Saving..." : "Save name"}
+                </button>
+              </form>
+            </>
+          ) : (
+            <h2>Guest</h2>
+          )}
+          {session?.phone && <p>{session.phone}</p>}
         </div>
       </section>
 
@@ -800,6 +909,7 @@ function CartCheckout({
   addresses,
   setAddresses,
   session,
+  customerLocation,
   notify,
   onClose,
   onSignIn,
@@ -809,6 +919,7 @@ function CartCheckout({
   addresses: CustomerAddress[];
   setAddresses: Dispatch<SetStateAction<CustomerAddress[]>>;
   session: UserSession | null;
+  customerLocation: CustomerLocation | null;
   notify: (message: string) => void;
   onClose: () => void;
   onSignIn: () => void;
@@ -886,7 +997,14 @@ function CartCheckout({
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ line1, postalCode }),
+        body: JSON.stringify({
+          line1,
+          postalCode,
+          ...(customerLocation ? {
+            latitude: customerLocation.latitude,
+            longitude: customerLocation.longitude,
+          } : {}),
+        }),
       },
     );
     const result = (await response.json()) as CustomerAddress & { message?: string };
@@ -1061,6 +1179,8 @@ function CustomerView({
   notify,
   participants,
   setParticipants,
+  customerLocation,
+  locationMessage,
 }: {
   orderView: string;
   setOrderView: (value: string) => void;
@@ -1072,6 +1192,8 @@ function CustomerView({
   notify: (message: string) => void;
   participants: number;
   setParticipants: (value: number) => void;
+  customerLocation: CustomerLocation | null;
+  locationMessage: string;
 }) {
   const availableDishes = useMemo(
     () => dishes.filter((dish) => !dish.ownKitchen && dish.left > 0),
@@ -1231,6 +1353,10 @@ function CustomerView({
       postalCode: postalCode.trim(),
       city: "Srinagar Garhwal",
       state: "Uttarakhand",
+      ...(customerLocation ? {
+        latitude: customerLocation.latitude,
+        longitude: customerLocation.longitude,
+      } : {}),
     });
     if (typeof result.id !== "string") throw new Error("Address was saved without an ID.");
     const address: CustomerAddress = {
@@ -1239,6 +1365,8 @@ function CustomerView({
       line1: typeof result.line1 === "string" ? result.line1 : addressLine.trim(),
       city: typeof result.city === "string" ? result.city : "Srinagar Garhwal",
       postalCode: typeof result.postalCode === "string" ? result.postalCode : postalCode.trim(),
+      latitude: typeof result.latitude === "number" || typeof result.latitude === "string" ? result.latitude : null,
+      longitude: typeof result.longitude === "number" || typeof result.longitude === "string" ? result.longitude : null,
     };
     setAddresses((current) => [...current, address]);
     setSelectedAddressId(address.id);
@@ -1353,6 +1481,7 @@ function CustomerView({
 
   return (
     <>
+      {locationMessage && <p className="location-note" role="status">{locationMessage}</p>}
       <nav className="section-tabs" aria-label="Order options">
         {[
           ["available", "Order What's Available", "Browse meals ready to order", "01"],
@@ -1630,6 +1759,7 @@ function KitchenView({
   setOnline,
   paused,
   setPaused,
+  onKitchenNameChange,
   notify,
 }: {
   session: UserSession | null;
@@ -1637,6 +1767,7 @@ function KitchenView({
   setOnline: (value: boolean) => void;
   paused: boolean;
   setPaused: (value: boolean) => void;
+  onKitchenNameChange: (name: string) => void;
   notify: (message: string) => void;
 }) {
   type MenuDish = {
@@ -1647,6 +1778,8 @@ function KitchenView({
     portionsLeft: number;
     preparationMode: string;
     prepTimeMinutes: number;
+    spiceOptions: string[];
+    active: boolean;
   };
   type KitchenOrder = {
     id: string;
@@ -1659,16 +1792,29 @@ function KitchenView({
   const [todayEarnings, setTodayEarnings] = useState<number | null>(null);
   const [weekEarnings, setWeekEarnings] = useState<number | null>(null);
   const [showDishForm, setShowDishForm] = useState(false);
+  const [editingMenu, setEditingMenu] = useState(false);
+  const [editingDishId, setEditingDishId] = useState<string | null>(null);
   const [dishName, setDishName] = useState("");
   const [dishType, setDishType] = useState<"SAVOURY" | "SWEET">("SAVOURY");
   const [dishPrice, setDishPrice] = useState("");
   const [portions, setPortions] = useState("5");
   const [prepMinutes, setPrepMinutes] = useState("45");
+  const [preparationMode, setPreparationMode] = useState<"READY_NOW" | "MADE_TO_ORDER">("MADE_TO_ORDER");
   const [busy, setBusy] = useState(false);
 
   async function loadKitchenData() {
     if (!session) {
-      setMenu([{ id: "sample-ap", name: "Aloo Puri", dishType: "SAVOURY", basePricePaise: 6500, portionsLeft: 8, preparationMode: "READY_NOW", prepTimeMinutes: 25 }]);
+      setMenu([{
+        id: "sample-ap",
+        name: "Aloo Puri",
+        dishType: "SAVOURY",
+        basePricePaise: 6500,
+        portionsLeft: 8,
+        preparationMode: "READY_NOW",
+        prepTimeMinutes: 25,
+        spiceOptions: ["MILD", "MEDIUM", "HOT"],
+        active: true,
+      }]);
       return;
     }
     const token = window.sessionStorage.getItem("sevora.accessToken");
@@ -1684,11 +1830,12 @@ function KitchenView({
       throw new Error("Could not load your menu, orders, or earnings.");
     }
     const [profile, nextOrders, earnings] = await Promise.all([
-      profileResponse.json() as Promise<{ dishes: MenuDish[] }>,
+      profileResponse.json() as Promise<{ name: string; dishes: MenuDish[] }>,
       ordersResponse.json() as Promise<KitchenOrder[]>,
       earningsResponse.json() as Promise<{ todayPaise: number; weekPaise: number }>,
     ]);
-    setMenu(profile.dishes);
+    onKitchenNameChange(profile.name);
+    setMenu(profile.dishes.filter((dish) => dish.active));
     setOrders(nextOrders);
     setTodayEarnings(earnings.todayPaise);
     setWeekEarnings(earnings.weekPaise);
@@ -1700,41 +1847,94 @@ function KitchenView({
     );
   }, [session]);
 
-  async function addDish(event: FormEvent<HTMLFormElement>) {
+  function resetDishForm() {
+    setEditingDishId(null);
+    setDishName("");
+    setDishType("SAVOURY");
+    setDishPrice("");
+    setPortions("5");
+    setPrepMinutes("45");
+    setPreparationMode("MADE_TO_ORDER");
+  }
+
+  function editDish(dish: MenuDish) {
+    setEditingDishId(dish.id);
+    setDishName(dish.name);
+    setDishType(dish.dishType);
+    setDishPrice((dish.basePricePaise / 100).toFixed(2));
+    setPortions(String(dish.portionsLeft));
+    setPrepMinutes(String(dish.prepTimeMinutes));
+    setPreparationMode(dish.preparationMode === "READY_NOW" ? "READY_NOW" : "MADE_TO_ORDER");
+    setShowDishForm(true);
+  }
+
+  async function saveDish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const token = window.sessionStorage.getItem("sevora.accessToken");
     if (!token) {
-      notify("Sign in to add a menu item.");
+      notify("Sign in to manage your menu.");
       return;
     }
     setBusy(true);
     try {
+      const updatingDish = editingDishId !== null;
+      const currentDish = menu.find((dish) => dish.id === editingDishId);
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/dishes`,
+        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/dishes${editingDishId ? `/${editingDishId}` : ""}`,
         {
-          method: "POST",
+          method: updatingDish ? "PATCH" : "POST",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({
             name: dishName,
             dishType,
             basePricePaise: Math.round(Number(dishPrice) * 100),
             portionsLeft: Number(portions),
-            preparationMode: "MADE_TO_ORDER",
+            preparationMode,
             prepTimeMinutes: Number(prepMinutes),
-            spiceOptions: ["MILD", "MEDIUM", "HOT"],
+            spiceOptions: currentDish?.spiceOptions ?? ["MILD", "MEDIUM", "HOT"],
           }),
         },
       );
       const result = (await response.json()) as MenuDish & { message?: string };
-      if (!response.ok) throw new Error(result.message ?? "Could not add menu item.");
-      setMenu((current) => [...current, result]);
-      setDishName("");
-      setDishType("SAVOURY");
-      setDishPrice("");
+      if (!response.ok) throw new Error(result.message ?? `Could not ${updatingDish ? "update" : "add"} menu item.`);
+      setMenu((current) => updatingDish
+        ? current.map((dish) => dish.id === result.id ? result : dish)
+        : [...current, result]);
       setShowDishForm(false);
-      notify("Dish added to your menu.");
+      resetDishForm();
+      notify(updatingDish ? "Dish updated." : "Dish added to your menu.");
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not add menu item.");
+      notify(error instanceof Error ? error.message : "Could not save menu item.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeDish(dish: MenuDish) {
+    if (!window.confirm(`Remove ${dish.name} from your menu?`)) return;
+    const token = window.sessionStorage.getItem("sevora.accessToken");
+    if (!token) {
+      notify("Sign in to manage your menu.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/dishes/${dish.id}`,
+        { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!response.ok) {
+        const result = await response.json() as { message?: string };
+        throw new Error(result.message ?? "Could not remove dish.");
+      }
+      setMenu((current) => current.filter((item) => item.id !== dish.id));
+      if (editingDishId === dish.id) {
+        setShowDishForm(false);
+        resetDishForm();
+      }
+      notify("Dish removed from your menu.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not remove dish.");
     } finally {
       setBusy(false);
     }
@@ -1790,17 +1990,71 @@ function KitchenView({
         </section>
       </div>
       <section className="panel">
-        <div className="panel-title"><h2>Today's menu</h2><button className="secondary" onClick={() => setShowDishForm(!showDishForm)}>Add dish</button></div>
-        {showDishForm && <form className="form-grid" onSubmit={(event) => void addDish(event)}>
+        <div className="panel-title">
+          <h2>Today's menu</h2>
+          <div className="action-row">
+            <button
+              className="secondary"
+              type="button"
+              onClick={() => {
+                if (showDishForm && !editingDishId) {
+                  setShowDishForm(false);
+                  resetDishForm();
+                } else {
+                  resetDishForm();
+                  setShowDishForm(true);
+                }
+              }}
+            >
+              {showDishForm && !editingDishId ? "Cancel" : "Add dish"}
+            </button>
+            <button
+              className="secondary"
+              type="button"
+              onClick={() => {
+                setEditingMenu((current) => !current);
+                setShowDishForm(false);
+                resetDishForm();
+              }}
+            >
+              {editingMenu ? "Done editing" : "Edit menu"}
+            </button>
+          </div>
+        </div>
+        {showDishForm && <form className="form-grid" onSubmit={(event) => void saveDish(event)}>
           <label>Dish name<input required value={dishName} onChange={(event) => setDishName(event.target.value)} /></label>
           <label>Dish type<select value={dishType} onChange={(event) => setDishType(event.target.value as "SAVOURY" | "SWEET")}><option value="SAVOURY">Savory</option><option value="SWEET">Sweet</option></select></label>
           <label>Price (Rs)<input required type="number" min="1" step="0.01" value={dishPrice} onChange={(event) => setDishPrice(event.target.value)} /></label>
           <label>Portions<input required type="number" min="0" value={portions} onChange={(event) => setPortions(event.target.value)} /></label>
           <label>Preparation (minutes)<input required type="number" min="1" value={prepMinutes} onChange={(event) => setPrepMinutes(event.target.value)} /></label>
-          <button className="primary" type="submit" disabled={busy}>{busy ? "Adding..." : "Save dish"}</button>
+          <label>Preparation mode
+            <select value={preparationMode} onChange={(event) => setPreparationMode(event.target.value as "READY_NOW" | "MADE_TO_ORDER")}>
+              <option value="READY_NOW">Ready now</option>
+              <option value="MADE_TO_ORDER">Made to order</option>
+            </select>
+          </label>
+          <div className="action-row">
+            <button className="primary" type="submit" disabled={busy}>{busy ? "Saving..." : editingDishId ? "Save changes" : "Save dish"}</button>
+            <button className="secondary" type="button" onClick={() => { setShowDishForm(false); resetDishForm(); }}>Cancel</button>
+          </div>
         </form>}
         <div className="table">
-          {menu.map((dish) => <div className="table-row" key={dish.id}><strong>{dish.name} <small>{dish.dishType === "SWEET" ? "Sweet" : "Savory"}</small></strong><span>{dish.preparationMode === "READY_NOW" ? "Ready Now" : "Made to Order"}</span><span>{dish.portionsLeft} portions</span><strong>Rs {(dish.basePricePaise / 100).toFixed(2)}</strong></div>)}
+          {menu.map((dish) => (
+            <div className="table-row" key={dish.id}>
+              <strong>{dish.name} <small>{dish.dishType === "SWEET" ? "Sweet" : "Savory"}</small></strong>
+              <span>{dish.preparationMode === "READY_NOW" ? "Ready Now" : "Made to Order"}</span>
+              <span>{dish.portionsLeft} portions</span>
+              <div className="menu-price-actions">
+                <strong>Rs {(dish.basePricePaise / 100).toFixed(2)}</strong>
+                {editingMenu && (
+                  <div className="menu-edit-actions">
+                    <button className="secondary" type="button" disabled={busy} onClick={() => editDish(dish)}>Edit</button>
+                    <button className="danger" type="button" disabled={busy} onClick={() => void removeDish(dish)}>Remove</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
           {menu.length === 0 && <p className="settings-help">Your menu is empty. Add a dish to get started.</p>}
         </div>
       </section>

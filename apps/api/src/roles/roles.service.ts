@@ -35,6 +35,18 @@ export class RolesService {
     };
   }
 
+  async updateProfile(userId: string, displayName: string) {
+    const name = displayName.trim();
+    if (name.length < 2 || name.length > 80) {
+      throw new BadRequestException("Your name must be between 2 and 80 characters.");
+    }
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { displayName: name },
+    });
+    return this.me(userId);
+  }
+
   async selectInitialRoles(
     userId: string,
     roles: Array<"CUSTOMER" | "KITCHEN" | "RIDER">,
@@ -47,11 +59,15 @@ export class RolesService {
     if (!uniqueRoles.includes(RoleType.CUSTOMER)) {
       uniqueRoles.unshift(RoleType.CUSTOMER);
     }
+    const name = displayName?.trim();
+    if (displayName !== undefined && (!name || name.length < 2 || name.length > 80)) {
+      throw new BadRequestException("Your name must be between 2 and 80 characters.");
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: userId },
-        data: { displayName: displayName ?? undefined },
+        data: { displayName: name },
       });
       await Promise.all(
         uniqueRoles.map((role) =>
@@ -89,7 +105,7 @@ export class RolesService {
       throw new ForbiddenException("Role is not active");
     }
     const user = await this.prisma.$transaction(async (tx) => {
-      if (roleType !== RoleType.KITCHEN) {
+      if (roleType === RoleType.CUSTOMER) {
         await tx.kitchen.updateMany({
           where: { ownerId: userId },
           data: { online: false },

@@ -31,7 +31,7 @@ export function WelcomeFlow({
   onComplete: (profile: SessionProfile, tokens: Tokens) => void;
   onPreview: () => void;
 }) {
-  const [step, setStep] = useState<"phone" | "otp" | "roles">("phone");
+  const [step, setStep] = useState<"phone" | "otp" | "roles" | "name">("phone");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [testOtp, setTestOtp] = useState("");
@@ -89,6 +89,11 @@ export function WelcomeFlow({
         return;
       }
       const profile = await loadProfile(nextTokens.accessToken);
+      if (!profile.displayName?.trim()) {
+        setTokens(nextTokens);
+        setStep("name");
+        return;
+      }
       onComplete(profile, nextTokens);
     } catch (cause) {
       setError(readableApiError(cause, "Could not verify your phone."));
@@ -100,6 +105,10 @@ export function WelcomeFlow({
   async function chooseRoles(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!tokens) return;
+    if (displayName.trim().length < 2) {
+      setError("Enter your name using at least 2 characters.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -111,7 +120,7 @@ export function WelcomeFlow({
         },
         body: JSON.stringify({
           roles: selectedRoles.filter((role) => role !== "CUSTOMER"),
-          displayName: displayName.trim() || undefined,
+          displayName: displayName.trim(),
         }),
       });
       const profile = (await response.json()) as SessionProfile & { message?: string };
@@ -119,6 +128,30 @@ export function WelcomeFlow({
       onComplete(profile, tokens);
     } catch (cause) {
       setError(readableApiError(cause, "Could not set up your roles."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!tokens) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${api}/roles/profile`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${tokens.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ displayName: displayName.trim() }),
+      });
+      const profile = (await response.json()) as SessionProfile & { message?: string };
+      if (!response.ok) throw new Error(profile.message ?? "Could not save your name.");
+      onComplete(profile, tokens);
+    } catch (cause) {
+      setError(readableApiError(cause, "Could not save your name."));
     } finally {
       setBusy(false);
     }
@@ -205,8 +238,8 @@ export function WelcomeFlow({
             <h2>How would you like to use SEVORA?</h2>
             <p>You can add more roles later in Settings.</p>
             <form onSubmit={chooseRoles}>
-              <label className="setting-select">Your name (optional)
-                <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+              <label className="setting-select">Your name
+                <input autoComplete="name" minLength={2} maxLength={80} required value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
               </label>
               <div className="onboarding-roles">
                 {[
@@ -226,6 +259,29 @@ export function WelcomeFlow({
               </div>
               <button className="primary full" disabled={busy || selectedRoles.length === 0}>
                 {busy ? "Setting up your account..." : "Continue"}
+              </button>
+            </form>
+          </>
+        )}
+
+        {step === "name" && (
+          <>
+            <p className="eyebrow">Complete your profile</p>
+            <h2>What should we call you?</h2>
+            <p>Add your name to finish signing in.</p>
+            <form onSubmit={(event) => void saveName(event)}>
+              <label className="setting-select">Your name
+                <input
+                  autoComplete="name"
+                  minLength={2}
+                  maxLength={80}
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  required
+                />
+              </label>
+              <button className="primary full" disabled={busy || displayName.trim().length < 2}>
+                {busy ? "Saving..." : "Save and continue"}
               </button>
             </form>
           </>
