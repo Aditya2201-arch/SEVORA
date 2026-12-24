@@ -45,3 +45,18 @@ In test/development mode, OTP request returns `testOtp: "123456"`. It is never r
 - `PATCH /api/kitchens/admin/documents/:documentId/reject`
 
 Kitchen profile and menu endpoints require an active `KITCHEN` role. Document verification endpoints require an active `ADMIN` role.
+
+## Customer and order endpoints
+
+- `GET /api/catalog/dishes`
+- `GET /api/catalog/kitchens/:kitchenId/dishes`
+- `GET /api/customers/addresses`
+- `POST /api/customers/addresses`
+- `POST /api/orders`
+- `GET /api/orders/mine`
+- `POST /api/orders/:orderId/test-payment`
+- `GET /api/orders/kitchen`
+- `PATCH /api/orders/:orderId/accept`
+- `PATCH /api/orders/:orderId/reject`
+
+All customer prices and totals are recomputed from server-side paise values. The test payment endpoint confirms a payment without an external gateway.

@@ -51,3 +51,22 @@ Run the admin dashboard:
 ```powershell
 pnpm --filter @sevora/admin dev
 ```
+
+## Interactive MVP
+
+The web MVP supports role switching and interactive customer, kitchen, rider, and admin views.
+Start it with:
+
+```powershell
+pnpm --filter @sevora/admin dev
+```
+
+Open `http://localhost:3000`.
+
+The Flutter source for the one-app mobile experience is in `apps/mobile`. Install the Flutter SDK, then run:
+
+```powershell
+cd apps/mobile
+flutter pub get
+flutter run
+```
