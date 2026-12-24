@@ -1,0 +1,66 @@
+const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+let refreshRequest: Promise<string> | null = null;
+
+function clearStoredTokens() {
+  window.sessionStorage.removeItem("sevora.accessToken");
+  window.sessionStorage.removeItem("sevora.refreshToken");
+}
+
+async function refreshAccessToken(): Promise<string> {
+  const refreshToken = window.sessionStorage.getItem("sevora.refreshToken");
+  if (!refreshToken) {
+    clearStoredTokens();
+    throw new Error("Your session expired. Sign in again.");
+  }
+  if (refreshRequest) return refreshRequest;
+
+  refreshRequest = (async () => {
+    const response = await fetch(`${api}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken }),
+    });
+    const result = await response.json() as {
+      accessToken?: string;
+      refreshToken?: string;
+      message?: string;
+    };
+    if (!response.ok) {
+      if (response.status === 401) clearStoredTokens();
+      throw new Error(result.message ?? "Could not renew your session.");
+    }
+    if (!result.accessToken || !result.refreshToken) {
+      throw new Error("The session refresh returned an invalid response.");
+    }
+    window.sessionStorage.setItem("sevora.accessToken", result.accessToken);
+    window.sessionStorage.setItem("sevora.refreshToken", result.refreshToken);
+    return result.accessToken;
+  })().finally(() => {
+    refreshRequest = null;
+  });
+
+  return refreshRequest;
+}
+
+export async function authenticatedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  let accessToken = window.sessionStorage.getItem("sevora.accessToken");
+  if (!accessToken) accessToken = await refreshAccessToken();
+
+  const send = (token: string) => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetch(`${api}${path}`, { ...init, headers });
+  };
+
+  let response = await send(accessToken);
+  if (response.status !== 401) return response;
+
+  accessToken = await refreshAccessToken();
+  response = await send(accessToken);
+  if (response.status === 401) {
+    clearStoredTokens();
+    throw new Error("Your session expired. Sign in again.");
+  }
+  return response;
+}

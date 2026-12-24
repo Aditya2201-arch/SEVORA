@@ -211,6 +211,7 @@ model Order {
   totalPaise     Int
   foodPaise      Int
   deliveryPaise  Int
+  platformFeePaise Int            @default(0)
   packagingPaise Int
   processingPaise Int
   commissionPaise Int

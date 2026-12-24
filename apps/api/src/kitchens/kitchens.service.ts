@@ -11,6 +11,7 @@ import {
   CreateDishDto,
   CustomisationDto,
   KitchenDocumentDto,
+  KitchenLocationDto,
   OperatingHoursDto,
   PauseDto,
   RemindersDto,
@@ -68,6 +69,14 @@ export class KitchensService {
     return this.prisma.kitchen.create({
       data: { ...data, ownerId: userId },
       include: { documents: true, dishes: true },
+    });
+  }
+
+  async setLocation(userId: string, dto: KitchenLocationDto) {
+    const kitchen = await this.getOwnedKitchen(userId);
+    return this.prisma.kitchen.update({
+      where: { id: kitchen.id },
+      data: { latitude: dto.latitude, longitude: dto.longitude },
     });
   }
 

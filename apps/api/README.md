@@ -30,6 +30,7 @@ In test/development mode, OTP request returns `testOtp: "123456"`. It is never r
 
 - `GET /api/kitchens/me`
 - `POST /api/kitchens/profile`
+- `PATCH /api/kitchens/location`
 - `PATCH /api/kitchens/availability`
 - `PATCH /api/kitchens/pause`
 - `PATCH /api/kitchens/operating-hours`
@@ -56,9 +57,13 @@ Switching from the kitchen role to another active role marks the owner's kitchen
 - `POST /api/customers/addresses`
 - `POST /api/orders`
 - `GET /api/orders/mine`
+- `GET /api/orders/:orderId/tracking`
+- `POST /api/orders/:orderId/delivery-code`
 - `POST /api/orders/:orderId/test-payment`
 - `GET /api/orders/kitchen`
 - `PATCH /api/orders/:orderId/accept`
 - `PATCH /api/orders/:orderId/reject`
 
-All customer prices and totals are recomputed from server-side paise values. The test payment endpoint confirms a payment without an external gateway.
+Standard checkout uses the menu's listed dish prices and straight-line distance between the kitchen and delivery pins: Rs 15 through 3 km, Rs 25 over 3 km through 5 km, and Rs 40 over 5 km through 8 km. Orders beyond 8 km are rejected. The bill also includes a Rs 1 platform fee and a 2% payment fee on food plus delivery. Kitchen and delivery coordinates are required for radius pricing.
+
+Customer order-history and tracking endpoints are scoped to the signed-in customer. Rider contact and live location are returned only for that customer's active assigned delivery. The delivery-code endpoint issues a fresh code and stores only its hash; previously issued codes are invalidated. The test payment endpoint confirms payment without an external gateway.

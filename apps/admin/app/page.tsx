@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { WelcomeFlow } from "./welcome-flow";
+import { authenticatedFetch } from "./api-client";
 import { searchDishCatalog, type DishReference } from "./dish-catalog";
 import { RiderView } from "./rider-view";
 
@@ -75,6 +76,24 @@ interface CustomerLocation {
   longitude: number;
 }
 
+interface CustomerOrder {
+  id: string;
+  status: string;
+  totalPaise: number;
+  createdAt: string;
+  scheduledAt: string | null;
+  kitchen: { name: string };
+  items: Array<{ quantity: number; unitPricePaise: number; dish: { name: string } }>;
+  deliveryStatus: string | null;
+  riderLocation: {
+    latitude: number | string;
+    longitude: number | string;
+    accuracyM: number | string | null;
+    recordedAt: string;
+  } | null;
+  deliveryPartner: { name: string; phone: string } | null;
+}
+
 function mapCatalogDish(dish: CatalogDishResponse): DishListing {
   return {
     id: dish.id,
@@ -92,12 +111,62 @@ function mapCatalogDish(dish: CatalogDishResponse): DishListing {
   };
 }
 
+function parseManualLocation(latitude: string, longitude: string): CustomerLocation | null {
+  if (!latitude.trim() && !longitude.trim()) return null;
+  const parsedLatitude = Number(latitude);
+  const parsedLongitude = Number(longitude);
+  if (
+    !latitude.trim()
+    || !longitude.trim()
+    || !Number.isFinite(parsedLatitude)
+    || !Number.isFinite(parsedLongitude)
+    || parsedLatitude < -90
+    || parsedLatitude > 90
+    || parsedLongitude < -180
+    || parsedLongitude > 180
+  ) {
+    throw new Error("Enter a valid latitude and longitude for the delivery pin.");
+  }
+  return { latitude: parsedLatitude, longitude: parsedLongitude };
+}
+
+function getCurrentDeviceLocation(): Promise<CustomerLocation> {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("Location is unavailable in this browser. Enter coordinates manually."));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => resolve({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      }),
+      (error) => reject(new Error(error.message || "Could not read the device location. Enter coordinates manually.")),
+      { enableHighAccuracy: true, timeout: 15000 },
+    );
+  });
+}
+
+function addressLocation(address: CustomerAddress | undefined): CustomerLocation | null {
+  if (address?.latitude === null || address?.latitude === undefined
+    || address.longitude === null || address.longitude === undefined) return null;
+  const latitude = Number(address.latitude);
+  const longitude = Number(address.longitude);
+  if (
+    !Number.isFinite(latitude)
+    || !Number.isFinite(longitude)
+    || latitude < -90
+    || latitude > 90
+    || longitude < -180
+    || longitude > 180
+  ) return null;
+  return { latitude, longitude };
+}
+
 async function searchCatalogDishes(query: string, signal: AbortSignal): Promise<DishListing[]> {
-  const token = window.sessionStorage.getItem("sevora.accessToken");
-  if (!token) throw new Error("Sign in to search the full SEVORA kitchen catalog.");
-  const response = await fetch(
-    `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/catalog/search?q=${encodeURIComponent(query)}`,
-    { headers: { Authorization: `Bearer ${token}` }, signal },
+  const response = await authenticatedFetch(
+    `/catalog/search?q=${encodeURIComponent(query)}`,
+    { signal },
   );
   const result = (await response.json()) as CatalogDishResponse[] | { message?: string };
   if (!response.ok) {
@@ -136,16 +205,15 @@ export default function Home() {
 
   useEffect(() => {
     const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (!token) {
+    const refreshToken = window.sessionStorage.getItem("sevora.refreshToken");
+    if (!token && !refreshToken) {
       setShowWelcome(window.localStorage.getItem("sevora.previewMode") !== "true");
       setBootstrapped(true);
       return;
     }
-    fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/roles/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    authenticatedFetch("/roles/me")
       .then(async (response) => {
-        if (!response.ok) throw new Error("Session verification failed");
+        if (!response.ok) throw new Error("Session verification failed. Sign in again.");
         return (await response.json()) as UserSession;
       })
       .then(async (user) => {
@@ -161,8 +229,6 @@ export default function Home() {
         );
       })
       .catch(() => {
-        window.sessionStorage.removeItem("sevora.accessToken");
-        window.sessionStorage.removeItem("sevora.refreshToken");
         setShowWelcome(true);
       })
       .finally(() => {
@@ -317,20 +383,26 @@ export default function Home() {
   }
 
   function addToCart(dish: DishListing) {
-    const existingKitchen = cart[0]?.dish.kitchenId;
-    if (existingKitchen && existingKitchen !== dish.kitchenId) {
-      notify("Please place one kitchen's meals per order.");
-      return;
-    }
-    setCart((current) => {
-      const existing = current.find((item) => item.dish.id === dish.id);
-      return existing
-        ? current.map((item) => item.dish.id === dish.id
-          ? { ...item, quantity: Math.min(item.quantity + 1, dish.left) }
-          : item)
-        : [...current, { dish, quantity: 1 }];
-    });
+    const quantity = (cart.find((item) => item.dish.id === dish.id)?.quantity ?? 0) + 1;
+    if (!setDishQuantity(dish, quantity)) return;
     notify(`${dish.name} added to cart`);
+  }
+
+  function setDishQuantity(dish: DishListing, quantity: number): boolean {
+    const existingKitchen = cart[0]?.dish.kitchenId;
+    if (quantity > 0 && existingKitchen && existingKitchen !== dish.kitchenId) {
+      notify("Please place one kitchen's meals per order.");
+      return false;
+    }
+    const nextQuantity = Math.min(Math.max(0, quantity), dish.left);
+    setCart((current) => {
+      if (nextQuantity === 0) return current.filter((item) => item.dish.id !== dish.id);
+      const existing = current.some((item) => item.dish.id === dish.id);
+      return existing
+        ? current.map((item) => item.dish.id === dish.id ? { ...item, dish, quantity: nextQuantity } : item)
+        : [...current, { dish, quantity: nextQuantity }];
+    });
+    return true;
   }
 
   async function changeRole(nextRole: Role) {
@@ -574,6 +646,8 @@ export default function Home() {
             setOrderView={setOrderView}
             session={session}
             onAddDish={addToCart}
+            cart={cart}
+            onSetDishQuantity={setDishQuantity}
             dishes={catalog}
             addresses={addresses}
             setAddresses={setAddresses}
@@ -582,6 +656,7 @@ export default function Home() {
             setParticipants={setParticipants}
             customerLocation={customerLocation}
             locationMessage={locationMessage}
+            onSignIn={() => setShowWelcome(true)}
           />
         )}
         {role === "Home Kitchen" && kitchenSetupNeeded && session && (
@@ -644,25 +719,49 @@ function KitchenSetup({
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [fssaiNumber, setFssaiNumber] = useState("");
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [locationMessage, setLocationMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  async function captureLocation() {
+    setLocationBusy(true);
+    setLocationMessage("");
+    try {
+      const location = await getCurrentDeviceLocation();
+      setLatitude(String(location.latitude));
+      setLongitude(String(location.longitude));
+      setLocationMessage("Kitchen pin captured.");
+    } catch (cause) {
+      setLocationMessage(cause instanceof Error ? cause.message : "Could not read the device location.");
+    } finally {
+      setLocationBusy(false);
+    }
+  }
 
   async function createProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const token = window.sessionStorage.getItem("sevora.accessToken");
-      if (!session || !token) throw new Error("Sign in again before setting up your kitchen.");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/profile`,
+      if (!session) throw new Error("Sign in again before setting up your kitchen.");
+      const location = parseManualLocation(latitude, longitude);
+      if (!location) throw new Error("Capture your kitchen location or enter coordinates manually.");
+      const response = await authenticatedFetch(
+        "/kitchens/profile",
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ name, address, fssaiNumber: fssaiNumber || undefined }),
+          body: JSON.stringify({
+            name,
+            address,
+            fssaiNumber: fssaiNumber || undefined,
+            ...location,
+          }),
         },
       );
       const result = (await response.json()) as { message?: string };
@@ -685,6 +784,14 @@ function KitchenSetup({
         <label>Kitchen name<input required value={name} onChange={(event) => setName(event.target.value)} /></label>
         <label>Kitchen address<input required value={address} onChange={(event) => setAddress(event.target.value)} /></label>
         <label>FSSAI number (optional)<input value={fssaiNumber} onChange={(event) => setFssaiNumber(event.target.value)} /></label>
+        <div className="location-entry">
+          <button className="secondary" type="button" disabled={locationBusy} onClick={() => void captureLocation()}>
+            {locationBusy ? "Getting location..." : "Use current kitchen location"}
+          </button>
+          <label>Latitude<input required type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => setLatitude(event.target.value)} /></label>
+          <label>Longitude<input required type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => setLongitude(event.target.value)} /></label>
+          {locationMessage && <p className="settings-help" role="status">{locationMessage}</p>}
+        </div>
         {error && <p className="form-error" role="alert">{error}</p>}
         <button className="primary" type="submit" disabled={busy}>{busy ? "Creating profile..." : "Create kitchen profile"}</button>
       </form>
@@ -927,17 +1034,25 @@ function CartCheckout({
   const [addressId, setAddressId] = useState(addresses[0]?.id ?? "");
   const [line1, setLine1] = useState("");
   const [postalCode, setPostalCode] = useState("");
+  const [deliveryLatitude, setDeliveryLatitude] = useState("");
+  const [deliveryLongitude, setDeliveryLongitude] = useState("");
   const [addingAddress, setAddingAddress] = useState(addresses.length === 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [completedOrder, setCompletedOrder] = useState<{
     id: string;
     totalPaise: number;
+    foodPaise: number;
+    deliveryPaise: number;
+    platformFeePaise: number;
+    processingPaise: number;
     deliveryOtp: string;
+    items: Array<{ name: string; quantity: number; lineTotalPaise: number }>;
   } | null>(null);
   const [tracking, setTracking] = useState<{
     status: string;
     deliveryStatus: string | null;
+    deliveryPartner: { name: string; phone: string } | null;
     riderLocation: {
       latitude: number | string;
       longitude: number | string;
@@ -957,12 +1072,7 @@ function CartCheckout({
     let active = true;
     let interval: number | undefined;
     const loadTracking = async () => {
-      const token = window.sessionStorage.getItem("sevora.accessToken");
-      if (!token) throw new Error("Sign in again to view order tracking.");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/orders/${completedOrder.id}/tracking`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
+      const response = await authenticatedFetch(`/orders/${completedOrder.id}/tracking`);
       const result = await response.json() as typeof tracking & { message?: string };
       if (!response.ok) throw new Error(result?.message ?? "Could not load delivery tracking.");
       if (!active) return;
@@ -987,23 +1097,21 @@ function CartCheckout({
   }, [completedOrder?.id, session]);
 
   async function saveAddress(): Promise<string> {
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (!token) throw new Error("Sign in to save a delivery address.");
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/customers/addresses`,
+    const manualLocation = parseManualLocation(deliveryLatitude, deliveryLongitude);
+    const location = manualLocation ?? customerLocation;
+    if (!location) throw new Error("Allow location access or enter the delivery pin coordinates.");
+    const response = await authenticatedFetch(
+      "/customers/addresses",
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           line1,
           postalCode,
-          ...(customerLocation ? {
-            latitude: customerLocation.latitude,
-            longitude: customerLocation.longitude,
-          } : {}),
+          latitude: location.latitude,
+          longitude: location.longitude,
         }),
       },
     );
@@ -1021,22 +1129,27 @@ function CartCheckout({
     try {
       if (!session) throw new Error("Sign in to place a real order. Preview orders are not charged.");
       if (cart.length === 0) throw new Error("Add a meal to your cart first.");
-      const token = window.sessionStorage.getItem("sevora.accessToken");
-      if (!token) throw new Error("Your session expired. Sign in again.");
       const selectedAddress = addressId || (addingAddress ? await saveAddress() : "");
       if (!selectedAddress) throw new Error("Select or add a delivery address.");
+      const selectedAddressRecord = addresses.find((address) => address.id === selectedAddress);
+      const deliveryPin = addressLocation(selectedAddressRecord)
+        ?? parseManualLocation(deliveryLatitude, deliveryLongitude)
+        ?? customerLocation;
+      if (!deliveryPin) {
+        throw new Error("This saved address has no delivery pin. Add the address again with GPS or manual coordinates.");
+      }
 
-      const orderResponse = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/orders`,
+      const orderResponse = await authenticatedFetch(
+        "/orders",
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
             kitchenId: cart[0].dish.kitchenId,
             addressId: selectedAddress,
+            deliveryLocation: deliveryPin,
             items: cart.map((item) => ({
               dishId: item.dish.id,
               quantity: item.quantity,
@@ -1045,15 +1158,22 @@ function CartCheckout({
           }),
         },
       );
-      const order = (await orderResponse.json()) as { id: string; totalPaise: number; message?: string };
+      const order = (await orderResponse.json()) as {
+        id: string;
+        totalPaise: number;
+        foodPaise: number;
+        deliveryPaise: number;
+        platformFeePaise: number;
+        processingPaise: number;
+        message?: string;
+      };
       if (!orderResponse.ok) throw new Error(order.message ?? "Could not place your order.");
 
-      const paymentResponse = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/orders/${order.id}/test-payment`,
+      const paymentResponse = await authenticatedFetch(
+        `/orders/${order.id}/test-payment`,
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({}),
@@ -1062,7 +1182,15 @@ function CartCheckout({
       const paymentResult = (await paymentResponse.json()) as { message?: string; deliveryOtp?: string };
       if (!paymentResponse.ok) throw new Error(paymentResult.message ?? "Test payment did not complete.");
       if (!paymentResult.deliveryOtp) throw new Error("Payment succeeded but the delivery code was not returned.");
-      setCompletedOrder({ ...order, deliveryOtp: paymentResult.deliveryOtp });
+      setCompletedOrder({
+        ...order,
+        deliveryOtp: paymentResult.deliveryOtp,
+        items: cart.map((item) => ({
+          name: item.dish.name,
+          quantity: item.quantity,
+          lineTotalPaise: Math.round(item.dish.price * 100) * item.quantity,
+        })),
+      });
       setCart([]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not complete checkout.");
@@ -1101,8 +1229,26 @@ function CartCheckout({
               <time className="settings-help">Updated {new Date(tracking.riderLocation.recordedAt).toLocaleTimeString()}</time>
             </div>
           )}
+          {tracking?.deliveryPartner && (
+            <p className="delivery-partner-contact">
+              Delivery partner: <strong>{tracking.deliveryPartner.name}</strong>{" "}
+              <a href={`tel:${tracking.deliveryPartner.phone}`}>{tracking.deliveryPartner.phone}</a>
+            </p>
+          )}
           {trackingError && <p className="form-error" role="alert">{trackingError}</p>}
-          <strong>Total Rs {(completedOrder.totalPaise / 100).toFixed(2)}</strong>
+          <div className="payment-breakdown" aria-label="Payment breakdown">
+            {completedOrder.items.map((item) => (
+              <div key={item.name}>
+                <span>{item.name} × {item.quantity}</span>
+                <strong>Rs {(item.lineTotalPaise / 100).toFixed(2)}</strong>
+              </div>
+            ))}
+            <div><span>Food subtotal</span><strong>Rs {(completedOrder.foodPaise / 100).toFixed(2)}</strong></div>
+            <div><span>Delivery fee</span><strong>Rs {(completedOrder.deliveryPaise / 100).toFixed(2)}</strong></div>
+            <div><span>Platform fee</span><strong>Rs {(completedOrder.platformFeePaise / 100).toFixed(2)}</strong></div>
+            <div><span>Payment fee</span><strong>Rs {(completedOrder.processingPaise / 100).toFixed(2)}</strong></div>
+            <div className="payment-total"><span>Total</span><strong>Rs {(completedOrder.totalPaise / 100).toFixed(2)}</strong></div>
+          </div>
           <p>Delivery verification code: <strong>{completedOrder.deliveryOtp}</strong>. Share it with the rider only when your order arrives.</p>
           <p className="settings-help">Payment is simulated in this test environment; no money was charged.</p>
         </div>
@@ -1119,12 +1265,13 @@ function CartCheckout({
                       return entry.quantity > 1 ? [{ ...entry, quantity: entry.quantity - 1 }] : [];
                     }))}>−</button>
                     <strong>{item.quantity}</strong>
-                    <button aria-label={`Add one ${item.dish.name}`} onClick={() => setCart((current) => current.map((entry) =>
+                    <button aria-label={`Add one ${item.dish.name}`} disabled={item.quantity >= item.dish.left} onClick={() => setCart((current) => current.map((entry) =>
                       entry.dish.id === item.dish.id
                         ? { ...entry, quantity: Math.min(entry.quantity + 1, entry.dish.left) }
                         : entry
                     ))}>+</button>
                   </div>
+                  <small className="portion-remaining">{Math.max(0, item.dish.left - item.quantity)} portions left</small>
                 </div>
               ))}
             </div>
@@ -1137,6 +1284,13 @@ function CartCheckout({
                 <div className="form-grid address-form">
                   <label>Address<input value={line1} onChange={(event) => setLine1(event.target.value)} placeholder="House, street, locality" /></label>
                   <label>Postal code<input value={postalCode} onChange={(event) => setPostalCode(event.target.value)} inputMode="numeric" /></label>
+                  {!customerLocation && (
+                    <>
+                      <p className="settings-help">Phone location is unavailable here. Enter the delivery pin to calculate the radius fee.</p>
+                      <label>Latitude<input required type="number" step="any" min="-90" max="90" value={deliveryLatitude} onChange={(event) => setDeliveryLatitude(event.target.value)} /></label>
+                      <label>Longitude<input required type="number" step="any" min="-180" max="180" value={deliveryLongitude} onChange={(event) => setDeliveryLongitude(event.target.value)} /></label>
+                    </>
+                  )}
                   <p className="settings-help">Delivery area: Srinagar Garhwal, Uttarakhand.</p>
                 </div>
               ) : (
@@ -1144,10 +1298,15 @@ function CartCheckout({
                   <select value={addressId} onChange={(event) => setAddressId(event.target.value)}>
                     <option value="">Choose an address</option>
                     {addresses.map((address) => (
-                      <option key={address.id} value={address.id}>{address.label ?? address.line1}, {address.city} {address.postalCode}</option>
+                        <option key={address.id} value={address.id}>{address.label ?? address.line1}, {address.city} {address.postalCode}</option>
                     ))}
                   </select>
                 </label>
+              )}
+              {!addingAddress && !addressLocation(addresses.find((address) => address.id === addressId)) && (
+                <p className="settings-help">
+                    This saved address has no pin. The current phone location will be used if available; otherwise add the address again with coordinates.
+                </p>
               )}
             </div>
           )}
@@ -1173,6 +1332,8 @@ function CustomerView({
   setOrderView,
   session,
   onAddDish,
+  cart,
+  onSetDishQuantity,
   dishes,
   addresses,
   setAddresses,
@@ -1181,11 +1342,14 @@ function CustomerView({
   setParticipants,
   customerLocation,
   locationMessage,
+  onSignIn,
 }: {
   orderView: string;
   setOrderView: (value: string) => void;
   session: UserSession | null;
   onAddDish: (dish: DishListing) => void;
+  cart: CartItem[];
+  onSetDishQuantity: (dish: DishListing, quantity: number) => boolean;
   dishes: DishListing[];
   addresses: CustomerAddress[];
   setAddresses: Dispatch<SetStateAction<CustomerAddress[]>>;
@@ -1194,6 +1358,7 @@ function CustomerView({
   setParticipants: (value: number) => void;
   customerLocation: CustomerLocation | null;
   locationMessage: string;
+  onSignIn: () => void;
 }) {
   const availableDishes = useMemo(
     () => dishes.filter((dish) => !dish.ownKitchen && dish.left > 0),
@@ -1212,6 +1377,8 @@ function CustomerView({
   const [showAddressForm, setShowAddressForm] = useState(addresses.length === 0);
   const [addressLine, setAddressLine] = useState("");
   const [postalCode, setPostalCode] = useState("");
+  const [deliveryLatitude, setDeliveryLatitude] = useState("");
+  const [deliveryLongitude, setDeliveryLongitude] = useState("");
   const [scheduleDate, setScheduleDate] = useState(
     () => new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );
@@ -1234,6 +1401,11 @@ function CustomerView({
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [groupInvitation, setGroupInvitation] = useState("");
+  const [myOrders, setMyOrders] = useState<CustomerOrder[]>([]);
+  const [myOrdersLoading, setMyOrdersLoading] = useState(false);
+  const [myOrdersError, setMyOrdersError] = useState("");
+  const [deliveryCodes, setDeliveryCodes] = useState<Record<string, string>>({});
+  const [loadingDeliveryCode, setLoadingDeliveryCode] = useState("");
 
   const scheduleDish = [...availableDishes, ...scheduleSearchResults].find((dish) => dish.id === scheduleDishId);
   const customDish = [...availableDishes, ...customSearchResults].find((dish) => dish.id === customDishId);
@@ -1325,15 +1497,80 @@ function CustomerView({
     if (addresses.length) setShowAddressForm(false);
   }, [addresses, availableKitchens, groupKitchenId, selectedAddressId]);
 
+  useEffect(() => {
+    if (orderView !== "orders") return;
+    if (!session) {
+      setMyOrders([]);
+      setMyOrdersLoading(false);
+      return;
+    }
+
+    let active = true;
+    let loading = false;
+    let errorShown = false;
+    setMyOrdersLoading(true);
+    const refreshOrders = async () => {
+      if (!active || loading || document.visibilityState === "hidden") return;
+      loading = true;
+      try {
+        const response = await authenticatedFetch("/orders/mine");
+        const result = await response.json() as CustomerOrder[] | { message?: string };
+        if (!response.ok) {
+          throw new Error(!Array.isArray(result) && result.message ? result.message : "Could not load your orders.");
+        }
+        if (!Array.isArray(result)) throw new Error("Order history returned an invalid response.");
+        if (active) {
+          setMyOrders(result);
+          setMyOrdersError("");
+          errorShown = false;
+        }
+      } catch (error) {
+        if (active && !errorShown) {
+          setMyOrdersError(error instanceof Error ? error.message : "Could not refresh your orders.");
+          errorShown = true;
+        }
+      } finally {
+        loading = false;
+        if (active) setMyOrdersLoading(false);
+      }
+    };
+    void refreshOrders();
+    const interval = window.setInterval(() => void refreshOrders(), 10000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refreshOrders();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [orderView, session]);
+
+  async function getDeliveryCode(orderId: string) {
+    setLoadingDeliveryCode(orderId);
+    setMyOrdersError("");
+    try {
+      const response = await authenticatedFetch(`/orders/${orderId}/delivery-code`, { method: "POST" });
+      const result = await response.json() as { deliveryOtp?: string; message?: string };
+      if (!response.ok) throw new Error(result.message ?? "Could not get the delivery OTP.");
+      if (!result.deliveryOtp) throw new Error("The delivery OTP was not returned.");
+      const deliveryOtp = result.deliveryOtp;
+      setDeliveryCodes((current) => ({ ...current, [orderId]: deliveryOtp }));
+    } catch (error) {
+      setMyOrdersError(error instanceof Error ? error.message : "Could not get the delivery OTP.");
+    } finally {
+      setLoadingDeliveryCode("");
+    }
+  }
+
   async function postApi(path: string, body: Record<string, unknown>) {
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (!session || !token) throw new Error("Sign in to submit this request.");
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}${path}`,
+    if (!session) throw new Error("Sign in to submit this request.");
+    const response = await authenticatedFetch(
+      path,
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
@@ -1348,15 +1585,15 @@ function CustomerView({
 
   async function saveDeliveryAddress(): Promise<string> {
     if (!addressLine.trim() || !postalCode.trim()) throw new Error("Enter an address and postal code.");
+    const location = parseManualLocation(deliveryLatitude, deliveryLongitude) ?? customerLocation;
+    if (!location) throw new Error("Allow location access or enter the delivery pin coordinates.");
     const result = await postApi("/customers/addresses", {
       line1: addressLine.trim(),
       postalCode: postalCode.trim(),
       city: "Srinagar Garhwal",
       state: "Uttarakhand",
-      ...(customerLocation ? {
-        latitude: customerLocation.latitude,
-        longitude: customerLocation.longitude,
-      } : {}),
+      latitude: location.latitude,
+      longitude: location.longitude,
     });
     if (typeof result.id !== "string") throw new Error("Address was saved without an ID.");
     const address: CustomerAddress = {
@@ -1488,6 +1725,7 @@ function CustomerView({
           ["scheduled", "Schedule an Order", "Choose a future delivery time", "02"],
           ["custom", "Create Your Own Meal", "Request a meal your way", "03"],
           ["group", "Group Order", "Invite others to order together", "04"],
+          ["orders", "My Orders", "Track deliveries and view delivery OTPs", "05"],
         ].map(([id, label, description, number]) => (
           <button
             key={id}
@@ -1518,17 +1756,136 @@ function CustomerView({
                   <div className="badges">
                     <span className="green">Kitchen online</span>
                     <span className={dish.mode === "Ready Now" ? "green" : "amber"}>{dish.mode}</span>
-                    <span>{dish.left} left</span>
+                    <span>{Math.max(0, dish.left - (cart.find((item) => item.dish.id === dish.id)?.quantity ?? 0))} portions left</span>
                     <span>{dish.prep}</span>
                   </div>
-                  <button className="primary full" onClick={() => onAddDish(dish)}>
-                    Add to cart
-                  </button>
+                  {(() => {
+                    const quantity = cart.find((item) => item.dish.id === dish.id)?.quantity ?? 0;
+                    return quantity === 0 ? (
+                      <button className="primary full" onClick={() => onAddDish(dish)}>
+                        Add to cart
+                      </button>
+                    ) : (
+                      <div className="portion-picker">
+                        <span>Portions in cart</span>
+                        <div className="quantity-control">
+                          <button aria-label={`Remove one ${dish.name}`} onClick={() => onSetDishQuantity(dish, quantity - 1)}>−</button>
+                          <strong>{quantity}</strong>
+                          <button aria-label={`Add one ${dish.name}`} disabled={quantity >= dish.left} onClick={() => onSetDishQuantity(dish, quantity + 1)}>+</button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </article>
             ))}
             {availableDishes.length === 0 && <div className="panel empty-state">No kitchens are serving meals right now.</div>}
           </div>
+        )}
+
+        {orderView === "orders" && (
+          <section className="panel my-orders-panel">
+            <div className="panel-title">
+              <h2>My orders</h2>
+              {session && <button className="secondary" type="button" disabled={myOrdersLoading} onClick={() => {
+                setMyOrdersLoading(true);
+                void authenticatedFetch("/orders/mine")
+                  .then(async (response) => {
+                    const result = await response.json() as CustomerOrder[] | { message?: string };
+                    if (!response.ok) throw new Error(!Array.isArray(result) && result.message ? result.message : "Could not refresh your orders.");
+                    if (!Array.isArray(result)) throw new Error("Order history returned an invalid response.");
+                    setMyOrders(result);
+                    setMyOrdersError("");
+                  })
+                  .catch((error: unknown) => setMyOrdersError(error instanceof Error ? error.message : "Could not refresh your orders."))
+                  .finally(() => setMyOrdersLoading(false));
+              }}>{myOrdersLoading ? "Refreshing..." : "Refresh orders"}</button>}
+            </div>
+            {!session ? (
+              <div className="empty-state">
+                <p>Sign in to see order status, delivery partner details, and delivery codes.</p>
+                <button className="primary" type="button" onClick={onSignIn}>Sign in to view orders</button>
+              </div>
+            ) : (
+              <>
+                <p className="settings-help">Order status and rider location refresh automatically every 10 seconds while this tab is open.</p>
+                {myOrdersError && <p className="form-error" role="alert">{myOrdersError}</p>}
+                {myOrdersLoading && myOrders.length === 0 && <p className="settings-help">Loading your orders...</p>}
+                {!myOrdersLoading && myOrders.length === 0 && <div className="empty-state">Your confirmed orders will appear here.</div>}
+                <div className="my-orders-list">
+                  {myOrders.map((order) => {
+                    const terminal = ["DELIVERED", "COMPLETED", "CANCELLED", "REFUNDED"].includes(order.status);
+                    const latitude = order.riderLocation ? Number(order.riderLocation.latitude) : null;
+                    const longitude = order.riderLocation ? Number(order.riderLocation.longitude) : null;
+                    const hasRiderPin = latitude !== null && longitude !== null
+                      && Number.isFinite(latitude) && Number.isFinite(longitude);
+                    return (
+                      <article className="my-order-card" key={order.id}>
+                        <div className="my-order-heading">
+                          <div>
+                            <p className="eyebrow">ORDER #{order.id.slice(0, 8)}</p>
+                            <h3>{order.kitchen.name}</h3>
+                            <small>{new Date(order.createdAt).toLocaleString()}</small>
+                            {order.scheduledAt && <small>Scheduled for {new Date(order.scheduledAt).toLocaleString()}</small>}
+                          </div>
+                          <span className="status">{order.status.replace(/_/g, " ").toLowerCase()}</span>
+                        </div>
+                        <div className="my-order-items">
+                          {order.items.map((item, index) => (
+                            <div key={`${order.id}-${index}`}>
+                              <span>{item.quantity} × {item.dish.name}</span>
+                              <strong>Rs {(item.quantity * item.unitPricePaise / 100).toFixed(2)}</strong>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="my-order-total">
+                          <span>{order.deliveryStatus ? `Delivery ${order.deliveryStatus.replace(/_/g, " ").toLowerCase()}` : "Waiting for delivery assignment"}</span>
+                          <strong>Total Rs {(order.totalPaise / 100).toFixed(2)}</strong>
+                        </div>
+                        {order.deliveryPartner && (
+                          <div className="delivery-partner-card">
+                            <div><small>Delivery partner</small><strong>{order.deliveryPartner.name}</strong></div>
+                            <a href={`tel:${order.deliveryPartner.phone}`}>Call {order.deliveryPartner.phone}</a>
+                          </div>
+                        )}
+                        {order.riderLocation && hasRiderPin && latitude !== null && longitude !== null && (
+                          <div className="rider-location">
+                            <strong>{latitude.toFixed(5)}, {longitude.toFixed(5)}</strong>
+                            <a
+                              className="text-button"
+                              href={`https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              View delivery partner location
+                            </a>
+                            <time className="settings-help">Updated {new Date(order.riderLocation.recordedAt).toLocaleTimeString()}</time>
+                          </div>
+                        )}
+                        {!terminal && order.deliveryStatus && (
+                          <div className="delivery-code-panel">
+                            <p>Show this delivery OTP to the rider only when your order arrives.</p>
+                            {deliveryCodes[order.id] && <strong className="delivery-otp">{deliveryCodes[order.id]}</strong>}
+                            <button
+                              className="secondary"
+                              type="button"
+                              disabled={loadingDeliveryCode === order.id}
+                              onClick={() => void getDeliveryCode(order.id)}
+                            >
+                              {loadingDeliveryCode === order.id
+                                ? "Getting OTP..."
+                                : deliveryCodes[order.id] ? "Get a fresh delivery OTP" : "Show delivery OTP"}
+                            </button>
+                          </div>
+                        )}
+                        {terminal && order.status === "DELIVERED" && <p className="settings-help">Delivery completed.</p>}
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </section>
         )}
 
         {needsAddress && (
@@ -1551,6 +1908,13 @@ function CustomerView({
               }}>
                 <label>Address<input required value={addressLine} onChange={(event) => setAddressLine(event.target.value)} placeholder="House, street, locality" /></label>
                 <label>Postal code<input required value={postalCode} onChange={(event) => setPostalCode(event.target.value)} inputMode="numeric" /></label>
+                {!customerLocation && (
+                  <>
+                    <p className="settings-help">Phone location is unavailable. Enter the delivery pin so distance fees can be calculated.</p>
+                    <label>Latitude<input required type="number" step="any" min="-90" max="90" value={deliveryLatitude} onChange={(event) => setDeliveryLatitude(event.target.value)} /></label>
+                    <label>Longitude<input required type="number" step="any" min="-180" max="180" value={deliveryLongitude} onChange={(event) => setDeliveryLongitude(event.target.value)} /></label>
+                  </>
+                )}
                 <button className="secondary" type="submit" disabled={busy}>Save address</button>
               </form>
             ) : (
@@ -1595,7 +1959,9 @@ function CustomerView({
                     setScheduleSearchResults([dish]);
                   }}>
                     <span><strong>{dish.name}</strong><small>{dish.kitchen}</small></span>
-                    <span>{dish.availableNow ? "Available now" : "Schedule for later"}</span>
+                    <span>{dish.left > 0
+                      ? `${dish.availableNow ? "Available now" : "Schedule for later"} · Rs ${dish.price.toFixed(2)} · ${dish.left} portions`
+                      : "Currently out of portions"}</span>
                   </button>
                 ))}
               </div>
@@ -1603,7 +1969,7 @@ function CustomerView({
             {scheduleSearchError && <p className="form-error" role="alert">{scheduleSearchError}</p>}
             {scheduleCatalogSuggestions.length > 0 && !scheduleDish && (
               <div className="catalog-suggestions" role="listbox" aria-label="Catalog dish ideas">
-                <p>Dish ideas · not guaranteed to be on a nearby menu</p>
+                <p>SEVORA catalog ideas · live kitchen matches appear above when available</p>
                 {scheduleCatalogSuggestions.map((dish) => (
                   <button key={`${dish.cuisine}-${dish.name}`} type="button" role="option" onClick={() => {
                     setCustomQuery(dish.name);
@@ -1622,7 +1988,7 @@ function CustomerView({
             )}
             {scheduleDish && (
               <div className="selected-dish">
-                <span><strong>{scheduleDish.name}</strong> · {scheduleDish.kitchen}<small>{scheduleDish.availableNow ? "Available now" : "Not available right now; scheduled for a future date"}</small></span>
+                <span><strong>{scheduleDish.name}</strong> · {scheduleDish.kitchen}<small>{scheduleDish.availableNow ? `Available now · Rs ${scheduleDish.price.toFixed(2)} · ${scheduleDish.left} portions` : `Not available right now · Rs ${scheduleDish.price.toFixed(2)} · schedule for a future date`}</small></span>
                 <button className="text-button" type="button" onClick={() => {
                   setScheduleDishId("");
                   setScheduleQuery("");
@@ -1670,14 +2036,16 @@ function CustomerView({
                     setCustomDishType(dish.dishType);
                   }}>
                     <span><strong>{dish.name}</strong><small>{dish.kitchen}</small></span>
-                    <span>{dish.dishType === "SWEET" ? "Sweet" : "Savory"}</span>
+                    <span>{dish.left > 0
+                      ? `${dish.availableNow ? "Available now" : "Schedule for later"} · Rs ${dish.price.toFixed(2)} · ${dish.left} portions`
+                      : `${dish.dishType === "SWEET" ? "Sweet" : "Savory"} · currently unavailable`}</span>
                   </button>
                 ))}
               </div>
             )}
             {customCatalogSuggestions.length > 0 && (
               <div className="catalog-suggestions" role="listbox" aria-label="Dish catalog ideas">
-                <p>Catalog ideas · availability depends on nearby kitchens</p>
+                <p>SEVORA catalog ideas · live kitchen matches appear above when available</p>
                 {customCatalogSuggestions.map((dish) => (
                   <button key={`${dish.cuisine}-${dish.name}`} type="button" role="option" onClick={() => {
                     setCustomReferenceDish(dish);
@@ -1801,6 +2169,15 @@ function KitchenView({
   const [prepMinutes, setPrepMinutes] = useState("45");
   const [preparationMode, setPreparationMode] = useState<"READY_NOW" | "MADE_TO_ORDER">("MADE_TO_ORDER");
   const [busy, setBusy] = useState(false);
+  const [kitchenLatitude, setKitchenLatitude] = useState("");
+  const [kitchenLongitude, setKitchenLongitude] = useState("");
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [locationMessage, setLocationMessage] = useState("");
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const previousOrderStatuses = useRef<Map<string, string> | null>(null);
+  const soundEnabledRef = useRef(false);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const savedKitchenLocation = useRef<string | null>(null);
 
   async function loadKitchenData() {
     if (!session) {
@@ -1817,23 +2194,37 @@ function KitchenView({
       }]);
       return;
     }
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (!token) return;
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
-    const headers = { Authorization: `Bearer ${token}` };
     const [profileResponse, ordersResponse, earningsResponse] = await Promise.all([
-      fetch(`${api}/kitchens/me`, { headers }),
-      fetch(`${api}/orders/kitchen`, { headers }),
-      fetch(`${api}/kitchens/earnings/summary`, { headers }),
+      authenticatedFetch("/kitchens/me"),
+      authenticatedFetch("/orders/kitchen"),
+      authenticatedFetch("/kitchens/earnings/summary"),
     ]);
     if (!profileResponse.ok || !ordersResponse.ok || !earningsResponse.ok) {
       throw new Error("Could not load your menu, orders, or earnings.");
     }
     const [profile, nextOrders, earnings] = await Promise.all([
-      profileResponse.json() as Promise<{ name: string; dishes: MenuDish[] }>,
+      profileResponse.json() as Promise<{
+        name: string;
+        dishes: MenuDish[];
+        latitude: number | string | null;
+        longitude: number | string | null;
+      }>,
       ordersResponse.json() as Promise<KitchenOrder[]>,
       earningsResponse.json() as Promise<{ todayPaise: number; weekPaise: number }>,
     ]);
+    const previousStatuses = previousOrderStatuses.current;
+    const savedLocationKey = `${profile.latitude ?? ""},${profile.longitude ?? ""}`;
+    if (savedKitchenLocation.current !== savedLocationKey) {
+      savedKitchenLocation.current = savedLocationKey;
+      setKitchenLatitude(profile.latitude === null ? "" : String(profile.latitude));
+      setKitchenLongitude(profile.longitude === null ? "" : String(profile.longitude));
+    }
+    if (previousStatuses && nextOrders.some(
+      (order) => order.status === "PAYMENT_CONFIRMED" && previousStatuses.get(order.id) !== "PAYMENT_CONFIRMED",
+    )) {
+      playOrderChime();
+    }
+    previousOrderStatuses.current = new Map(nextOrders.map((order) => [order.id, order.status]));
     onKitchenNameChange(profile.name);
     setMenu(profile.dishes.filter((dish) => dish.active));
     setOrders(nextOrders);
@@ -1842,10 +2233,113 @@ function KitchenView({
   }
 
   useEffect(() => {
-    void loadKitchenData().catch((error: unknown) =>
-      notify(error instanceof Error ? error.message : "Could not load kitchen data."),
-    );
+    if (!session) {
+      void loadKitchenData().catch((error: unknown) =>
+        notify(error instanceof Error ? error.message : "Could not load kitchen data."),
+      );
+      return;
+    }
+    let active = true;
+    let loading = false;
+    let errorShown = false;
+    const refresh = async () => {
+      if (!active || loading || document.visibilityState === "hidden") return;
+      loading = true;
+      try {
+        await loadKitchenData();
+        errorShown = false;
+      } catch (error) {
+        if (active && !errorShown) {
+          notify(error instanceof Error ? error.message : "Could not refresh kitchen orders.");
+          errorShown = true;
+        }
+      } finally {
+        loading = false;
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 10000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [session]);
+
+  function playOrderChime() {
+    const context = audioContextRef.current;
+    if (!soundEnabledRef.current || !context || context.state !== "running") return;
+    const startAt = context.currentTime + 0.02;
+    [880, 1174, 1568].forEach((frequency, index) => {
+      const noteAt = startAt + index * 0.16;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, noteAt);
+      gain.gain.exponentialRampToValueAtTime(0.16, noteAt + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, noteAt + 0.24);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(noteAt);
+      oscillator.stop(noteAt + 0.26);
+    });
+  }
+
+  async function enableOrderSound() {
+    try {
+      const context = audioContextRef.current ?? new window.AudioContext();
+      audioContextRef.current = context;
+      if (context.state !== "running") await context.resume();
+      soundEnabledRef.current = true;
+      setSoundEnabled(true);
+      playOrderChime();
+      notify("Order sound alerts are on while this app is open.");
+    } catch (error) {
+      notify(error instanceof Error ? `Could not enable order sound: ${error.message}` : "Could not enable order sound.");
+    }
+  }
+
+  async function captureKitchenLocation() {
+    setLocationBusy(true);
+    setLocationMessage("");
+    try {
+      const location = await getCurrentDeviceLocation();
+      setKitchenLatitude(String(location.latitude));
+      setKitchenLongitude(String(location.longitude));
+      setLocationMessage("Kitchen pin captured. Save it to use distance-based delivery fees.");
+    } catch (error) {
+      setLocationMessage(error instanceof Error ? error.message : "Could not read the device location.");
+    } finally {
+      setLocationBusy(false);
+    }
+  }
+
+  async function saveKitchenLocation() {
+    setLocationBusy(true);
+    setLocationMessage("");
+    try {
+      const location = parseManualLocation(kitchenLatitude, kitchenLongitude);
+      if (!location) throw new Error("Capture the kitchen location or enter coordinates manually.");
+      savedKitchenLocation.current = `${location.latitude},${location.longitude}`;
+      const response = await authenticatedFetch("/kitchens/location", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(location),
+      });
+      const result = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(result.message ?? "Could not save kitchen location.");
+      setLocationMessage("Kitchen delivery pin saved.");
+    } catch (error) {
+      setLocationMessage(error instanceof Error ? error.message : "Could not save kitchen location.");
+    } finally {
+      setLocationBusy(false);
+    }
+  }
 
   function resetDishForm() {
     setEditingDishId(null);
@@ -1870,20 +2364,15 @@ function KitchenView({
 
   async function saveDish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (!token) {
-      notify("Sign in to manage your menu.");
-      return;
-    }
     setBusy(true);
     try {
       const updatingDish = editingDishId !== null;
       const currentDish = menu.find((dish) => dish.id === editingDishId);
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/dishes${editingDishId ? `/${editingDishId}` : ""}`,
+      const response = await authenticatedFetch(
+        `/kitchens/dishes${editingDishId ? `/${editingDishId}` : ""}`,
         {
           method: updatingDish ? "PATCH" : "POST",
-          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             name: dishName,
             dishType,
@@ -1912,17 +2401,9 @@ function KitchenView({
 
   async function removeDish(dish: MenuDish) {
     if (!window.confirm(`Remove ${dish.name} from your menu?`)) return;
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (!token) {
-      notify("Sign in to manage your menu.");
-      return;
-    }
     setBusy(true);
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/dishes/${dish.id}`,
-        { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
-      );
+      const response = await authenticatedFetch(`/kitchens/dishes/${dish.id}`, { method: "DELETE" });
       if (!response.ok) {
         const result = await response.json() as { message?: string };
         throw new Error(result.message ?? "Could not remove dish.");
@@ -1941,16 +2422,8 @@ function KitchenView({
   }
 
   async function respondToOrder(orderId: string, action: "accept" | "reject") {
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (!token) {
-      notify("Sign in to manage kitchen orders.");
-      return;
-    }
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/orders/${orderId}/${action}`,
-        { method: "PATCH", headers: { Authorization: `Bearer ${token}` } },
-      );
+      const response = await authenticatedFetch(`/orders/${orderId}/${action}`, { method: "PATCH" });
       const result = (await response.json()) as { message?: string };
       if (!response.ok) throw new Error(result.message ?? `Could not ${action} this order.`);
       await loadKitchenData();
@@ -1977,7 +2450,16 @@ function KitchenView({
           <div className="toggle-row"><div><strong>Pause incoming orders</strong><p>Finish current preparation queue</p></div><button className={paused ? "toggle on" : "toggle"} onClick={() => setPaused(!paused)}><span /></button></div>
         </section>
         <section className="panel">
-          <div className="panel-title"><h2>New order</h2><span className="status amber">{pendingOrder ? "Awaiting action" : "No pending orders"}</span></div>
+          <div className="panel-title">
+            <h2>New order</h2>
+            <div className="order-alert-controls">
+              <button className="secondary" type="button" onClick={() => void enableOrderSound()}>
+                {soundEnabled ? "Test order sound" : "Enable order sound"}
+              </button>
+              <span className="status amber">{pendingOrder ? "Awaiting action" : "No pending orders"}</span>
+            </div>
+          </div>
+          {session && <p className="settings-help">Orders are checked every 10 seconds while this screen is open. Enable sound once on this device.</p>}
           {pendingOrder ? (
             <>
               <div className="order-details"><strong>#{pendingOrder.id.slice(0, 8)}</strong><span>{pendingOrder.items.map((item) => `${item.quantity} x ${item.dish.name}`).join(", ")}</span><b>Rs {(pendingOrder.totalPaise / 100).toFixed(2)}</b></div>
@@ -1989,6 +2471,28 @@ function KitchenView({
           ) : <p className="settings-help">{session ? "Paid customer orders will appear here." : "Sample order actions are shown in preview mode."}</p>}
         </section>
       </div>
+      {session && (
+        <section className="panel kitchen-location-panel">
+          <div className="panel-title">
+            <h2>Kitchen delivery location</h2>
+            <span className={kitchenLatitude && kitchenLongitude ? "status green" : "status amber"}>
+              {kitchenLatitude && kitchenLongitude ? "Pin saved" : "Pin required"}
+            </span>
+          </div>
+          <p className="settings-help">This pin is used to calculate delivery distance and fees. Use GPS or enter coordinates manually.</p>
+          <div className="location-entry">
+            <button className="secondary" type="button" disabled={locationBusy} onClick={() => void captureKitchenLocation()}>
+              {locationBusy ? "Getting location..." : "Use current kitchen location"}
+            </button>
+            <label>Latitude<input type="number" step="any" min="-90" max="90" value={kitchenLatitude} onChange={(event) => setKitchenLatitude(event.target.value)} /></label>
+            <label>Longitude<input type="number" step="any" min="-180" max="180" value={kitchenLongitude} onChange={(event) => setKitchenLongitude(event.target.value)} /></label>
+            <button className="primary" type="button" disabled={locationBusy} onClick={() => void saveKitchenLocation()}>
+              {locationBusy ? "Saving..." : "Save location"}
+            </button>
+          </div>
+          {locationMessage && <p className="settings-help" role="status">{locationMessage}</p>}
+        </section>
+      )}
       <section className="panel">
         <div className="panel-title">
           <h2>Today's menu</h2>

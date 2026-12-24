@@ -80,6 +80,7 @@ export default function BackofficePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const workspaceRole = profile?.activeRole as WorkspaceRole | undefined;
   const isAdmin = workspaceRole === "ADMIN";
@@ -96,6 +97,21 @@ export default function BackofficePage() {
       setStaff(staffMembers);
     }
   }, []);
+
+  async function refreshWorkspaceData() {
+    if (!token || !workspaceRole) return;
+    setRefreshing(true);
+    setError("");
+    setNotice("");
+    try {
+      await loadWorkspace(token, workspaceRole);
+      setNotice("Dashboard data refreshed.");
+    } catch (cause) {
+      setError(readableApiError(cause, "Could not refresh dashboard data."));
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   const activateWorkspace = useCallback(async (accessToken: string) => {
     const current = await requestApi<SessionProfile>("/roles/me", accessToken);
@@ -268,7 +284,9 @@ export default function BackofficePage() {
         <>
           <section className="backoffice-intro">
             <div><p className="eyebrow">OPERATIONS</p><h1>{isAdmin ? "Admin dashboard" : "Staff dashboard"}</h1><p>Live SEVORA activity from the shared marketplace database.</p></div>
-            <button className="secondary" onClick={() => token && void loadWorkspace(token, workspaceRole!)}>Refresh data</button>
+            <button className="secondary" type="button" disabled={refreshing} onClick={() => void refreshWorkspaceData()}>
+              {refreshing ? "Refreshing data..." : "Refresh data"}
+            </button>
           </section>
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="notice" role="status">{notice}</p>}

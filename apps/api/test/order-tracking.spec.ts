@@ -21,7 +21,13 @@ describe("OrdersService.customerOrderTracking", () => {
     const { service, findFirst } = createService({
       id: "order-1",
       status: "PICKED_UP",
-      delivery: { status: "PICKED_UP", rider: { locations: [riderLocation] } },
+      delivery: {
+        status: "PICKED_UP",
+        rider: {
+          user: { displayName: "Ravi", phone: "+919876543210" },
+          locations: [riderLocation],
+        },
+      },
     });
 
     await expect(service.customerOrderTracking("customer-1", "order-1")).resolves.toEqual({
@@ -29,6 +35,7 @@ describe("OrdersService.customerOrderTracking", () => {
       status: "PICKED_UP",
       deliveryStatus: "PICKED_UP",
       riderLocation,
+      deliveryPartner: { name: "Ravi", phone: "+919876543210" },
     });
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "order-1", customerId: "customer-1" },
@@ -39,12 +46,19 @@ describe("OrdersService.customerOrderTracking", () => {
     const { service } = createService({
       id: "order-1",
       status: "DELIVERED",
-      delivery: { status: "DELIVERED", rider: { locations: [riderLocation] } },
+      delivery: {
+        status: "DELIVERED",
+        rider: {
+          user: { displayName: "Ravi", phone: "+919876543210" },
+          locations: [riderLocation],
+        },
+      },
     });
 
     await expect(service.customerOrderTracking("customer-1", "order-1")).resolves.toMatchObject({
       deliveryStatus: "DELIVERED",
       riderLocation: null,
+      deliveryPartner: null,
     });
   });
 

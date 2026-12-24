@@ -36,6 +36,16 @@ export class OrdersController {
     return this.orders.customerOrderTracking(user.sub, orderId);
   }
 
+  @Post(":orderId/delivery-code")
+  @Roles(RoleType.CUSTOMER)
+  @UseGuards(RolesGuard)
+  deliveryCode(
+    @AuthUser() user: AuthenticatedUser,
+    @Param("orderId") orderId: string,
+  ) {
+    return this.orders.customerDeliveryCode(user.sub, orderId);
+  }
+
   @Post(":orderId/test-payment")
   @Roles(RoleType.CUSTOMER)
   @UseGuards(RolesGuard)

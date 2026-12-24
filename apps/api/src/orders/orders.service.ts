@@ -38,14 +38,15 @@ export class OrdersService {
       throw new BadRequestException("One or more dishes are unavailable");
     }
 
-    let quantity = 0;
+    const requestedByDish = new Map<string, number>();
     for (const item of dto.items) {
       const dish = dishes.find((candidate) => candidate.id === item.dishId);
       if (!dish) throw new BadRequestException("Dish unavailable");
-      if (dish.portionsLeft < item.quantity) {
+      const requestedQuantity = (requestedByDish.get(item.dishId) ?? 0) + item.quantity;
+      requestedByDish.set(item.dishId, requestedQuantity);
+      if (dish.portionsLeft < requestedQuantity) {
         throw new ConflictException(`Not enough portions left for ${dish.name}`);
       }
-      quantity += item.quantity;
 
       if (item.customisations) {
         const customisations = await this.prisma.dishCustomisationOption.findMany({
@@ -64,15 +65,40 @@ export class OrdersService {
       }
     }
 
-    const breakdown = this.pricing.calculate("INDIVIDUAL", quantity);
+    const foodPaise = dto.items.reduce((subtotal, item) => {
+      const dish = dishes.find((candidate) => candidate.id === item.dishId);
+      if (!dish) throw new BadRequestException("Dish unavailable");
+      return subtotal + dish.basePricePaise * item.quantity;
+    }, 0);
+    const addressHasLocation = address.latitude !== null && address.longitude !== null;
+    const deliveryPoint = addressHasLocation
+      ? { latitude: Number(address.latitude), longitude: Number(address.longitude) }
+      : dto.deliveryLocation;
+    if (!deliveryPoint) {
+      throw new BadRequestException("A delivery location pin is required to calculate the delivery fee");
+    }
+    if (kitchen.latitude === null || kitchen.longitude === null) {
+      throw new BadRequestException("This kitchen must set its delivery location before accepting radius-priced orders");
+    }
+    const distanceKm = this.pricing.distanceBetweenCoordinatesKm(
+      Number(kitchen.latitude),
+      Number(kitchen.longitude),
+      deliveryPoint.latitude,
+      deliveryPoint.longitude,
+    );
+    const breakdown = this.pricing.calculateDeliveryOrder(foodPaise, distanceKm);
     const idempotencyKey = dto.idempotencyKey ?? randomUUID();
 
     return this.prisma.$transaction(async (tx) => {
-      for (const item of dto.items) {
-        await tx.dish.update({
-          where: { id: item.dishId },
-          data: { portionsLeft: { decrement: item.quantity } },
+      for (const [dishId, requestedQuantity] of requestedByDish) {
+        const updated = await tx.dish.updateMany({
+          where: { id: dishId, kitchenId: dto.kitchenId, active: true, portionsLeft: { gte: requestedQuantity } },
+          data: { portionsLeft: { decrement: requestedQuantity } },
         });
+        if (updated.count !== 1) {
+          const dish = dishes.find((candidate) => candidate.id === dishId);
+          throw new ConflictException(`Not enough portions left for ${dish?.name ?? "this dish"}`);
+        }
       }
       return tx.order.create({
         data: {
@@ -84,6 +110,7 @@ export class OrdersService {
           totalPaise: breakdown.totalPaise,
           foodPaise: breakdown.foodPaise,
           deliveryPaise: breakdown.deliveryPaise,
+          platformFeePaise: breakdown.platformFeePaise,
           packagingPaise: breakdown.packagingPaise,
           processingPaise: breakdown.processingPaise,
           commissionPaise: breakdown.commissionPaise,
@@ -155,10 +182,59 @@ export class OrdersService {
   }
 
   async customerOrders(customerId: string) {
-    return this.prisma.order.findMany({
+    const orders = await this.prisma.order.findMany({
       where: { customerId },
-      include: { items: { include: { dish: true } }, delivery: true, payments: true },
+      select: {
+        id: true,
+        status: true,
+        variant: true,
+        totalPaise: true,
+        foodPaise: true,
+        deliveryPaise: true,
+        platformFeePaise: true,
+        processingPaise: true,
+        scheduledAt: true,
+        createdAt: true,
+        kitchen: { select: { name: true } },
+        items: {
+          select: {
+            quantity: true,
+            unitPricePaise: true,
+            dish: { select: { name: true } },
+          },
+        },
+        delivery: {
+          select: {
+            status: true,
+            rider: {
+              select: {
+                user: { select: { displayName: true, phone: true } },
+                locations: {
+                  orderBy: { recordedAt: "desc" },
+                  take: 1,
+                  select: { latitude: true, longitude: true, accuracyM: true, recordedAt: true },
+                },
+              },
+            },
+          },
+        },
+      },
       orderBy: { createdAt: "desc" },
+    });
+    return orders.map(({ delivery, ...order }) => {
+      const deliveryIsActive = delivery?.status === "ASSIGNED" || delivery?.status === "PICKED_UP";
+      const rider = deliveryIsActive ? delivery?.rider : null;
+      return {
+        ...order,
+        deliveryStatus: delivery?.status ?? null,
+        riderLocation: deliveryIsActive ? rider?.locations[0] ?? null : null,
+        deliveryPartner: rider
+          ? {
+            name: rider.user.displayName ?? "Delivery partner",
+            phone: rider.user.phone,
+          }
+          : null,
+      };
     });
   }
 
@@ -173,6 +249,7 @@ export class OrdersService {
             status: true,
             rider: {
               select: {
+                user: { select: { displayName: true, phone: true } },
                 locations: {
                   orderBy: { recordedAt: "desc" },
                   take: 1,
@@ -192,7 +269,39 @@ export class OrdersService {
       status: order.status,
       deliveryStatus: order.delivery?.status ?? null,
       riderLocation: deliveryIsActive ? order.delivery?.rider?.locations[0] ?? null : null,
+      deliveryPartner: deliveryIsActive && order.delivery?.rider
+        ? {
+          name: order.delivery.rider.user.displayName ?? "Delivery partner",
+          phone: order.delivery.rider.user.phone,
+        }
+        : null,
     };
+  }
+
+  async customerDeliveryCode(customerId: string, orderId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, customerId },
+      include: { delivery: true },
+    });
+    if (!order) throw new NotFoundException("Order not found");
+    if (!order.delivery) throw new ConflictException("The delivery code is available after payment is confirmed");
+    if (
+      order.status === OrderStatus.DELIVERED
+      || order.status === OrderStatus.COMPLETED
+      || order.status === OrderStatus.CANCELLED
+      || order.status === OrderStatus.REFUNDED
+      || order.delivery.status === "DELIVERED"
+    ) {
+      throw new ConflictException("The delivery code is no longer available for this order");
+    }
+
+    const deliveryOtp = String(randomInt(100000, 1000000));
+    const deliveryOtpHash = createHash("sha256").update(deliveryOtp).digest("hex");
+    await this.prisma.delivery.update({
+      where: { id: order.delivery.id },
+      data: { deliveryOtpHash },
+    });
+    return { deliveryOtp };
   }
 
   async kitchenOrders(userId: string) {

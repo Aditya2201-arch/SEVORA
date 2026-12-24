@@ -9,6 +9,7 @@ import {
   CreateDishDto,
   CustomisationDto,
   DishAvailabilityDto,
+  KitchenLocationDto,
   KitchenDocumentDto,
   OperatingHoursDto,
   PauseDto,
@@ -35,6 +36,13 @@ export class KitchensController {
   @UseGuards(RolesGuard)
   upsertProfile(@AuthUser() user: AuthenticatedUser, @Body() dto: UpsertKitchenDto) {
     return this.kitchens.upsertProfile(user.sub, dto);
+  }
+
+  @Patch("location")
+  @Roles(RoleType.KITCHEN)
+  @UseGuards(RolesGuard)
+  setLocation(@AuthUser() user: AuthenticatedUser, @Body() dto: KitchenLocationDto) {
+    return this.kitchens.setLocation(user.sub, dto);
   }
 
   @Patch("availability")

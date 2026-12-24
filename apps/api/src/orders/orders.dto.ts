@@ -1,4 +1,14 @@
-import { ArrayNotEmpty, IsArray, IsInt, IsOptional, IsString, Min, ValidateNested } from "class-validator";
+import {
+  ArrayNotEmpty,
+  IsArray,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  ValidateNested,
+} from "class-validator";
 import { Type } from "class-transformer";
 
 export class OrderItemDto {
@@ -13,6 +23,18 @@ export class OrderItemDto {
   customisations?: Record<string, unknown>;
 }
 
+export class DeliveryLocationDto {
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude!: number;
+
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude!: number;
+}
+
 export class CreateOrderDto {
   @IsString()
   kitchenId!: string;
@@ -25,6 +47,11 @@ export class CreateOrderDto {
   @ValidateNested({ each: true })
   @Type(() => OrderItemDto)
   items!: OrderItemDto[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DeliveryLocationDto)
+  deliveryLocation?: DeliveryLocationDto;
 
   @IsOptional()
   @IsString()

@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 
 export type OrderPriceType = "INDIVIDUAL" | "GROUP";
 
@@ -6,6 +6,7 @@ export interface Breakdown {
   totalPaise: number;
   foodPaise: number;
   deliveryPaise: number;
+  platformFeePaise: number;
   packagingPaise: number;
   processingPaise: number;
   commissionPaise: number;
@@ -14,6 +15,58 @@ export interface Breakdown {
 
 @Injectable()
 export class PricingService {
+  calculateDeliveryOrder(foodPaise: number, distanceKm: number): Breakdown {
+    if (!Number.isSafeInteger(foodPaise) || foodPaise <= 0) {
+      throw new BadRequestException("Food subtotal must be a positive amount in paise");
+    }
+    if (!Number.isFinite(distanceKm) || distanceKm < 0) {
+      throw new BadRequestException("Delivery distance must be a non-negative number");
+    }
+    if (distanceKm > 8) {
+      throw new BadRequestException("Delivery is not available beyond 8 km from the kitchen");
+    }
+
+    const deliveryPaise = distanceKm <= 3 ? 1500 : distanceKm <= 5 ? 2500 : 4000;
+    const platformFeePaise = 100;
+    const processingPaise = Math.round((foodPaise + deliveryPaise) * 0.02);
+    const commissionPaise = Math.round(foodPaise * 0.1);
+    return {
+      totalPaise: foodPaise + deliveryPaise + platformFeePaise + processingPaise,
+      foodPaise,
+      deliveryPaise,
+      platformFeePaise,
+      packagingPaise: 0,
+      processingPaise,
+      commissionPaise,
+      kitchenReceivesPaise: foodPaise - commissionPaise,
+    };
+  }
+
+  distanceBetweenCoordinatesKm(
+    latitudeA: number,
+    longitudeA: number,
+    latitudeB: number,
+    longitudeB: number,
+  ): number {
+    const validLatitude = (value: number) => Number.isFinite(value) && value >= -90 && value <= 90;
+    const validLongitude = (value: number) => Number.isFinite(value) && value >= -180 && value <= 180;
+    if (
+      !validLatitude(latitudeA)
+      || !validLatitude(latitudeB)
+      || !validLongitude(longitudeA)
+      || !validLongitude(longitudeB)
+    ) {
+      throw new BadRequestException("Valid kitchen and delivery coordinates are required");
+    }
+
+    const radians = (degrees: number) => degrees * Math.PI / 180;
+    const latitudeDelta = radians(latitudeB - latitudeA);
+    const longitudeDelta = radians(longitudeB - longitudeA);
+    const haversine = Math.sin(latitudeDelta / 2) ** 2
+      + Math.cos(radians(latitudeA)) * Math.cos(radians(latitudeB)) * Math.sin(longitudeDelta / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+  }
+
   calculate(type: OrderPriceType, quantity = 1): Breakdown {
     if (!Number.isSafeInteger(quantity) || quantity < 1) {
       throw new Error("Quantity must be a positive integer");
@@ -30,6 +83,7 @@ export class PricingService {
         totalPaise,
         foodPaise,
         deliveryPaise,
+        platformFeePaise: 0,
         packagingPaise,
         processingPaise,
         commissionPaise,
@@ -47,6 +101,7 @@ export class PricingService {
       totalPaise,
       foodPaise,
       deliveryPaise,
+      platformFeePaise: 0,
       packagingPaise,
       processingPaise,
       commissionPaise,
