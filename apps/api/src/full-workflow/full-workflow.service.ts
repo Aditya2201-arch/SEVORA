@@ -14,6 +14,7 @@ import {
   GroupItemsDto,
   GroupOrderItemInput,
   GroupOrderDto,
+  RiderLocationDto,
   RiderOnlineDto,
   RiderOtpDto,
   ScheduledOrderDto,
@@ -80,6 +81,139 @@ export class FullWorkflowService {
     });
   }
 
+  async riderDashboard(userId: string) {
+    await this.requireActiveRole(userId, RoleType.RIDER);
+    const rider = await this.prisma.rider.findUnique({
+      where: { userId },
+      include: { locations: { orderBy: { recordedAt: "desc" }, take: 1 } },
+    });
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (!rider) {
+      return { rider: null, currentLocation: null, availableJobs: [], deliveries: [], completedToday: 0 };
+    }
+
+    const [availableOrders, assignedDeliveries, completedToday] = await Promise.all([
+      rider.online
+        ? this.prisma.order.findMany({
+          where: {
+            status: OrderStatus.KITCHEN_ACCEPTED,
+            OR: [
+              { delivery: { is: null } },
+              { delivery: { is: { riderId: null } } },
+            ],
+          },
+          include: {
+            kitchen: { select: { name: true, address: true, latitude: true, longitude: true } },
+            items: { include: { dish: { select: { name: true } } } },
+          },
+          orderBy: { createdAt: "asc" },
+        })
+        : Promise.resolve([]),
+      this.prisma.delivery.findMany({
+        where: { riderId: rider.id, status: { in: ["ASSIGNED", "PICKED_UP"] } },
+        include: {
+          order: {
+            include: {
+              kitchen: { select: { name: true, address: true, latitude: true, longitude: true } },
+              address: { select: { line1: true, city: true, state: true, postalCode: true, latitude: true, longitude: true } },
+              customer: { select: { displayName: true, phone: true } },
+              items: { include: { dish: { select: { name: true } } } },
+            },
+          },
+        },
+        orderBy: { assignedAt: "asc" },
+      }),
+      this.prisma.delivery.count({
+        where: { riderId: rider.id, status: "DELIVERED", deliveredAt: { gte: today } },
+      }),
+    ]);
+
+    return {
+      rider: { id: rider.id, online: rider.online, radiusKm: rider.radiusKm },
+      currentLocation: rider.locations[0] ?? null,
+      completedToday,
+      availableJobs: availableOrders.map((order) => ({
+        id: order.id,
+        status: order.status,
+        totalPaise: order.totalPaise,
+        createdAt: order.createdAt,
+        kitchen: order.kitchen,
+        items: order.items.map((item) => ({ name: item.dish.name, quantity: item.quantity })),
+      })),
+      deliveries: assignedDeliveries.map((delivery) => ({
+        id: delivery.order.id,
+        status: delivery.order.status,
+        deliveryStatus: delivery.status,
+        totalPaise: delivery.order.totalPaise,
+        kitchen: delivery.order.kitchen,
+        address: delivery.order.address,
+        customer: delivery.order.customer,
+        items: delivery.order.items.map((item) => ({ name: item.dish.name, quantity: item.quantity })),
+      })),
+    };
+  }
+
+  async updateRiderLocation(userId: string, dto: RiderLocationDto) {
+    await this.requireActiveRole(userId, RoleType.RIDER);
+    const rider = await this.prisma.rider.findUnique({ where: { userId } });
+    if (!rider || !rider.online) {
+      throw new ConflictException("Go online before sharing your location");
+    }
+    return this.prisma.riderLocation.create({
+      data: {
+        riderId: rider.id,
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        ...(dto.accuracyM === undefined ? {} : { accuracyM: dto.accuracyM }),
+      },
+      select: { latitude: true, longitude: true, accuracyM: true, recordedAt: true },
+    });
+  }
+
+  async acceptDelivery(userId: string, orderId: string) {
+    await this.requireActiveRole(userId, RoleType.RIDER);
+    const rider = await this.prisma.rider.findUnique({ where: { userId } });
+    if (!rider || !rider.online) throw new ConflictException("Go online before accepting a delivery");
+
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: OrderStatus.KITCHEN_ACCEPTED },
+        data: { status: OrderStatus.RIDER_ASSIGNED },
+      });
+      if (claimed.count !== 1) {
+        throw new ConflictException("This delivery is no longer available");
+      }
+      return tx.delivery.upsert({
+        where: { orderId },
+        update: { riderId: rider.id, status: "ASSIGNED", assignedAt: new Date() },
+        create: { orderId, riderId: rider.id, status: "ASSIGNED", assignedAt: new Date() },
+        select: { id: true, orderId: true, status: true, assignedAt: true },
+      });
+    });
+  }
+
+  async rejectDelivery(userId: string, orderId: string) {
+    await this.requireActiveRole(userId, RoleType.RIDER);
+    const rider = await this.prisma.rider.findUnique({ where: { userId } });
+    if (!rider) throw new NotFoundException("Rider profile not found");
+    return this.prisma.$transaction(async (tx) => {
+      const delivery = await tx.delivery.findFirst({
+        where: { orderId, riderId: rider.id, status: "ASSIGNED" },
+      });
+      if (!delivery) throw new NotFoundException("Assigned delivery not found");
+      await tx.delivery.update({
+        where: { id: delivery.id },
+        data: { riderId: null, status: "UNASSIGNED", assignedAt: null },
+      });
+      return tx.order.update({
+        where: { id: orderId },
+        data: { status: OrderStatus.KITCHEN_ACCEPTED },
+        select: { id: true, status: true },
+      });
+    });
+  }
+
   async assignNearestRider(orderId: string) {
     const riders = await this.prisma.rider.findMany({
       where: { online: true },
@@ -113,13 +247,18 @@ export class FullWorkflowService {
       where: { orderId, riderId: rider.id },
     });
     if (!delivery) throw new NotFoundException("Delivery assignment not found");
-    await this.prisma.delivery.update({
-      where: { id: delivery.id },
-      data: { status: "PICKED_UP", pickedUpAt: new Date() },
-    });
-    return this.prisma.order.update({
-      where: { id: orderId },
-      data: { status: OrderStatus.PICKED_UP },
+    if (delivery.status !== "ASSIGNED") {
+      throw new ConflictException("This delivery is not ready for pickup");
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.delivery.update({
+        where: { id: delivery.id },
+        data: { status: "PICKED_UP", pickedUpAt: new Date() },
+      });
+      return tx.order.update({
+        where: { id: orderId },
+        data: { status: OrderStatus.PICKED_UP },
+      });
     });
   }
 
@@ -132,9 +271,13 @@ export class FullWorkflowService {
     });
     if (!delivery) throw new NotFoundException("Delivery assignment not found");
 
+    if (delivery.status !== "PICKED_UP") {
+      throw new ConflictException("Pick up the order before completing delivery");
+    }
     const otpHash = createHash("sha256").update(dto.otp).digest("hex");
-    const expectedHash = delivery.deliveryOtpHash ?? otpHash;
-    if (otpHash !== expectedHash) throw new ConflictException("Invalid delivery OTP");
+    if (!delivery.deliveryOtpHash || otpHash !== delivery.deliveryOtpHash) {
+      throw new ConflictException("Invalid delivery OTP");
+    }
 
     return this.prisma.$transaction(async (tx) => {
       await tx.delivery.update({

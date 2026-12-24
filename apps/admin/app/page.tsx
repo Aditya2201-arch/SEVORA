@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { WelcomeFlow } from "./welcome-flow";
 import { searchDishCatalog, type DishReference } from "./dish-catalog";
+import { RiderView } from "./rider-view";
 
 type Role = "Customer" | "Home Kitchen" | "Rider" | "Settings";
 type UserRole = "CUSTOMER" | "KITCHEN" | "RIDER";
@@ -290,6 +291,14 @@ export default function Home() {
   }
 
   async function changeRole(nextRole: Role) {
+    if (nextRole !== "Rider" && riderOnline && session?.activeRole === "RIDER") {
+      const wentOffline = await updateRiderOnline(false);
+      if (!wentOffline) return;
+      if (nextRole === "Customer" || nextRole === "Home Kitchen") {
+        notify("Your rider status is now offline.");
+      }
+    }
+
     const roleTypes: Partial<Record<Role, string>> = {
       Customer: "CUSTOMER",
       "Home Kitchen": "KITCHEN",
@@ -326,12 +335,6 @@ export default function Home() {
       setKitchenOnline(false);
       if (nextRole === "Customer") {
         notify("Your kitchen is now offline while you’re in Customer mode.");
-      }
-    }
-    if (nextRole !== "Rider" && riderOnline) {
-      setRiderOnline(false);
-      if (nextRole === "Customer" || nextRole === "Home Kitchen") {
-        notify("Your rider status is now offline.");
       }
     }
     setRole(nextRole);
@@ -385,7 +388,7 @@ export default function Home() {
     setPaused(pausedState);
   }
 
-  async function updateRiderOnline(online: boolean) {
+  async function updateRiderOnline(online: boolean): Promise<boolean> {
     const token = window.sessionStorage.getItem("sevora.accessToken");
     if (session && token) {
       try {
@@ -403,10 +406,11 @@ export default function Home() {
         if (!response.ok) throw new Error("Could not update rider availability.");
       } catch (error) {
         notify(error instanceof Error ? error.message : "Could not update rider status.");
-        return;
+        return false;
       }
     }
     setRiderOnline(online);
+    return true;
   }
 
   const navigation: Role[] = [
@@ -559,7 +563,12 @@ export default function Home() {
           />
         )}
         {role === "Rider" && (
-          <RiderView online={riderOnline} setOnline={(online) => void updateRiderOnline(online)} notify={notify} />
+          <RiderView
+            session={session}
+            online={riderOnline}
+            setOnline={(online) => void updateRiderOnline(online)}
+            setOnlineFromApi={setRiderOnline}
+          />
         )}
         {role === "Settings" && (
           <SettingsView
@@ -810,12 +819,61 @@ function CartCheckout({
   const [addingAddress, setAddingAddress] = useState(addresses.length === 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [completedOrder, setCompletedOrder] = useState<{ id: string; totalPaise: number } | null>(null);
+  const [completedOrder, setCompletedOrder] = useState<{
+    id: string;
+    totalPaise: number;
+    deliveryOtp: string;
+  } | null>(null);
+  const [tracking, setTracking] = useState<{
+    status: string;
+    deliveryStatus: string | null;
+    riderLocation: {
+      latitude: number | string;
+      longitude: number | string;
+      accuracyM: number | string | null;
+      recordedAt: string;
+    } | null;
+  } | null>(null);
+  const [trackingError, setTrackingError] = useState("");
 
   useEffect(() => {
     if (!addressId && addresses.length > 0) setAddressId(addresses[0].id);
     if (addresses.length > 0) setAddingAddress(false);
   }, [addresses, addressId]);
+
+  useEffect(() => {
+    if (!completedOrder || !session) return;
+    let active = true;
+    let interval: number | undefined;
+    const loadTracking = async () => {
+      const token = window.sessionStorage.getItem("sevora.accessToken");
+      if (!token) throw new Error("Sign in again to view order tracking.");
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/orders/${completedOrder.id}/tracking`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      const result = await response.json() as typeof tracking & { message?: string };
+      if (!response.ok) throw new Error(result?.message ?? "Could not load delivery tracking.");
+      if (!active) return;
+      setTracking(result);
+      setTrackingError("");
+      if (result.status === "DELIVERED" && interval !== undefined) {
+        window.clearInterval(interval);
+      }
+    };
+    void loadTracking().catch((cause: unknown) => {
+      if (active) setTrackingError(cause instanceof Error ? cause.message : "Could not load delivery tracking.");
+    });
+    interval = window.setInterval(() => {
+      void loadTracking().catch((cause: unknown) => {
+        if (active) setTrackingError(cause instanceof Error ? cause.message : "Could not refresh delivery tracking.");
+      });
+    }, 10000);
+    return () => {
+      active = false;
+      if (interval !== undefined) window.clearInterval(interval);
+    };
+  }, [completedOrder?.id, session]);
 
   async function saveAddress(): Promise<string> {
     const token = window.sessionStorage.getItem("sevora.accessToken");
@@ -883,9 +941,10 @@ function CartCheckout({
           body: JSON.stringify({}),
         },
       );
-      const paymentResult = (await paymentResponse.json()) as { message?: string };
+      const paymentResult = (await paymentResponse.json()) as { message?: string; deliveryOtp?: string };
       if (!paymentResponse.ok) throw new Error(paymentResult.message ?? "Test payment did not complete.");
-      setCompletedOrder(order);
+      if (!paymentResult.deliveryOtp) throw new Error("Payment succeeded but the delivery code was not returned.");
+      setCompletedOrder({ ...order, deliveryOtp: paymentResult.deliveryOtp });
       setCart([]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not complete checkout.");
@@ -904,8 +963,29 @@ function CartCheckout({
         <div className="checkout-success">
           <div className="success-mark">✓</div>
           <h3>Payment confirmed</h3>
-          <p>Order {completedOrder.id} is waiting for kitchen confirmation.</p>
+          <p>Order {completedOrder.id} {tracking
+            ? `status: ${tracking.status.replace(/_/g, " ").toLowerCase()}.`
+            : "is waiting for kitchen confirmation."}</p>
+          {tracking?.deliveryStatus && tracking.deliveryStatus !== "UNASSIGNED" && (
+            <p>Delivery status: <strong>{tracking.deliveryStatus.replace(/_/g, " ").toLowerCase()}</strong></p>
+          )}
+          {tracking?.riderLocation && (
+            <div className="rider-location">
+              <strong>{Number(tracking.riderLocation.latitude).toFixed(5)}, {Number(tracking.riderLocation.longitude).toFixed(5)}</strong>
+              <a
+                className="text-button"
+                href={`https://www.openstreetmap.org/?mlat=${Number(tracking.riderLocation.latitude)}&mlon=${Number(tracking.riderLocation.longitude)}#map=16/${Number(tracking.riderLocation.latitude)}/${Number(tracking.riderLocation.longitude)}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                View rider location
+              </a>
+              <time className="settings-help">Updated {new Date(tracking.riderLocation.recordedAt).toLocaleTimeString()}</time>
+            </div>
+          )}
+          {trackingError && <p className="form-error" role="alert">{trackingError}</p>}
           <strong>Total Rs {(completedOrder.totalPaise / 100).toFixed(2)}</strong>
+          <p>Delivery verification code: <strong>{completedOrder.deliveryOtp}</strong>. Share it with the rider only when your order arrives.</p>
           <p className="settings-help">Payment is simulated in this test environment; no money was charged.</p>
         </div>
       ) : (
@@ -1722,38 +1802,6 @@ function KitchenView({
         <div className="table">
           {menu.map((dish) => <div className="table-row" key={dish.id}><strong>{dish.name} <small>{dish.dishType === "SWEET" ? "Sweet" : "Savory"}</small></strong><span>{dish.preparationMode === "READY_NOW" ? "Ready Now" : "Made to Order"}</span><span>{dish.portionsLeft} portions</span><strong>Rs {(dish.basePricePaise / 100).toFixed(2)}</strong></div>)}
           {menu.length === 0 && <p className="settings-help">Your menu is empty. Add a dish to get started.</p>}
-        </div>
-      </section>
-    </>
-  );
-}
-
-function RiderView({
-  online,
-  setOnline,
-  notify,
-}: {
-  online: boolean;
-  setOnline: (value: boolean) => void;
-  notify: (message: string) => void;
-}) {
-  return (
-    <>
-      <div className="rider-hero">
-        <div><p className="eyebrow">Delivery status</p><h2>{online ? "You are available" : "You are offline"}</h2></div>
-        <button className={online ? "toggle on" : "toggle"} onClick={() => setOnline(!online)}><span /></button>
-      </div>
-      <div className="metric-grid">
-        <Metric label="Deliveries today" value="4" />
-        <Metric label="Today's pay" value="Rs 80" />
-        <Metric label="Weekly earnings" value="Rs 640" />
-      </div>
-      <section className="panel delivery-card">
-        <div className="panel-title"><h2>Nearest delivery</h2><span className="status green">3.2 km</span></div>
-        <div className="route"><div><strong>Garhwali Rasoi</strong><span>Pickup · 6.3 km away</span></div><b>→</b><div><strong>Customer address</strong><span>2 meals · OTP proof</span></div></div>
-        <div className="action-row">
-          <button className="danger" onClick={() => notify("Delivery rejected")}>Reject</button>
-          <button className="primary" onClick={() => notify("Route to kitchen started")}>Accept delivery</button>
         </div>
       </section>
     </>

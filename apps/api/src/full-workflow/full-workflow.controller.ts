@@ -10,6 +10,7 @@ import {
   GroupItemsDto,
   JoinGroupOrderDto,
   GroupOrderDto,
+  RiderLocationDto,
   RiderOnlineDto,
   RiderOtpDto,
   ScheduledOrderDto,
@@ -21,11 +22,39 @@ import { FullWorkflowService } from "./full-workflow.service";
 export class FullWorkflowController {
   constructor(private readonly workflow: FullWorkflowService) {}
 
+  @Get("rider/dashboard")
+  @Roles(RoleType.RIDER)
+  @UseGuards(RolesGuard)
+  riderDashboard(@AuthUser() user: AuthenticatedUser) {
+    return this.workflow.riderDashboard(user.sub);
+  }
+
   @Patch("rider/availability")
   @Roles(RoleType.RIDER)
   @UseGuards(RolesGuard)
   riderOnline(@AuthUser() user: AuthenticatedUser, @Body() dto: RiderOnlineDto) {
     return this.workflow.setRiderOnline(user.sub, dto);
+  }
+
+  @Post("rider/location")
+  @Roles(RoleType.RIDER)
+  @UseGuards(RolesGuard)
+  riderLocation(@AuthUser() user: AuthenticatedUser, @Body() dto: RiderLocationDto) {
+    return this.workflow.updateRiderLocation(user.sub, dto);
+  }
+
+  @Post("rider/orders/:orderId/accept")
+  @Roles(RoleType.RIDER)
+  @UseGuards(RolesGuard)
+  acceptDelivery(@AuthUser() user: AuthenticatedUser, @Param("orderId") orderId: string) {
+    return this.workflow.acceptDelivery(user.sub, orderId);
+  }
+
+  @Post("rider/orders/:orderId/reject")
+  @Roles(RoleType.RIDER)
+  @UseGuards(RolesGuard)
+  rejectDelivery(@AuthUser() user: AuthenticatedUser, @Param("orderId") orderId: string) {
+    return this.workflow.rejectDelivery(user.sub, orderId);
   }
 
   @Patch("rider/orders/:orderId/pickup")

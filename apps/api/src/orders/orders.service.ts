@@ -6,7 +6,7 @@ import {
   ConflictException,
 } from "@nestjs/common";
 import { OrderStatus, OrderVariant, Prisma } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { PricingService } from "./pricing.service";
 import { canTransition } from "./order-state";
@@ -125,6 +125,8 @@ export class OrdersService {
 
     const payment = order.payments.find((candidate) => candidate.status === "CREATED");
     if (!payment) throw new ConflictException("No payable payment exists");
+    const deliveryOtp = String(randomInt(100000, 1000000));
+    const deliveryOtpHash = createHash("sha256").update(deliveryOtp).digest("hex");
 
     return this.prisma.$transaction(async (tx) => {
       await tx.payment.update({
@@ -133,6 +135,11 @@ export class OrdersService {
           status: "CONFIRMED",
           providerPaymentId: dto.providerPaymentId ?? `test_${payment.id}`,
         },
+      });
+      await tx.delivery.upsert({
+        where: { orderId: order.id },
+        update: { deliveryOtpHash },
+        create: { orderId: order.id, status: "UNASSIGNED", deliveryOtpHash },
       });
       const paidOrder = await tx.order.update({
         where: { id: order.id },
@@ -143,7 +150,7 @@ export class OrdersService {
         where: { orderId: order.id, status: "PAYMENT_PENDING" },
         data: { status: "ORDERED" },
       });
-      return paidOrder;
+      return { ...paidOrder, deliveryOtp };
     });
   }
 
@@ -153,6 +160,39 @@ export class OrdersService {
       include: { items: { include: { dish: true } }, delivery: true, payments: true },
       orderBy: { createdAt: "desc" },
     });
+  }
+
+  async customerOrderTracking(customerId: string, orderId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, customerId },
+      select: {
+        id: true,
+        status: true,
+        delivery: {
+          select: {
+            status: true,
+            rider: {
+              select: {
+                locations: {
+                  orderBy: { recordedAt: "desc" },
+                  take: 1,
+                  select: { latitude: true, longitude: true, accuracyM: true, recordedAt: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!order) throw new NotFoundException("Order not found");
+
+    const deliveryIsActive = order.delivery?.status === "ASSIGNED" || order.delivery?.status === "PICKED_UP";
+    return {
+      id: order.id,
+      status: order.status,
+      deliveryStatus: order.delivery?.status ?? null,
+      riderLocation: deliveryIsActive ? order.delivery?.rider?.locations[0] ?? null : null,
+    };
   }
 
   async kitchenOrders(userId: string) {

@@ -1,8 +1,25 @@
-import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, Max, Min } from "class-validator";
+import { IsArray, IsBoolean, IsInt, IsNumber, IsOptional, IsString, Matches, Max, Min } from "class-validator";
 
 export class RiderOnlineDto {
   @IsBoolean()
   online!: boolean;
+}
+
+export class RiderLocationDto {
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude!: number;
+
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude!: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  accuracyM?: number;
 }
 
 export class RiderOtpDto {

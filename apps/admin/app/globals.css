@@ -119,7 +119,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 .rider-hero { display: flex; justify-content: space-between; align-items: center; min-height: 110px; margin-bottom: 16px; border-radius: 16px; background: #173729; color: white; padding: 22px; }
 .rider-hero h2 { margin: 5px 0 0; font-family: Georgia, serif; }
 .rider-hero .eyebrow { color: #bdccc3; }
+.rider-hero .settings-help { color: #d3ded7; }
 .delivery-card { min-height: 220px; }
+.rider-job { display: grid; gap: 12px; padding: 18px 0; border-top: 1px solid var(--line); }
+.rider-job p { margin: 0; }
+.rider-location { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; border-radius: 10px; background: var(--green-soft); }
+.rider-location span { color: var(--muted); }
 .route { display: grid; grid-template-columns: 1fr 40px 1fr; align-items: center; min-height: 92px; border: 1px dashed #bcc8c0; border-radius: 12px; padding: 12px; }
 .route div { display: grid; gap: 7px; }
 .route span { color: var(--muted); }

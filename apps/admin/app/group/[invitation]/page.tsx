@@ -217,13 +217,14 @@ export default function GroupInvitePage() {
         });
         order = { id: created.id, status: "PLACED", totalPaise: 0 };
       }
-      await requestApi(`/orders/${order.id}/test-payment`, token, {
+      const payment = await requestApi<{ deliveryOtp: string }>(`/orders/${order.id}/test-payment`, token, {
         method: "POST",
         body: JSON.stringify({}),
       });
+      if (!payment.deliveryOtp) throw new Error("Payment succeeded but the delivery code was not returned.");
       const updated = await requestApi<GroupData>(`/group-orders/${invitation}`, token);
       setGroup(updated);
-      setNotice("The combined group order is paid with test payment. No money was charged.");
+      setNotice(`The group order is paid with test payment. Delivery code ${payment.deliveryOtp}; share it with the rider only when the order arrives. No money was charged.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not complete the group checkout.");
       try {
