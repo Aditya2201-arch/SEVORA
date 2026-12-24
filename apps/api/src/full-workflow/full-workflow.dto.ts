@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, Min } from "class-validator";
+import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, Max, Min } from "class-validator";
 
 export class RiderOnlineDto {
   @IsBoolean()
@@ -31,6 +31,7 @@ export class CustomRequestDto {
 
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
   kitchenIds?: string[];
 }
 
@@ -47,6 +48,7 @@ export class CustomOfferDto {
 export class GroupOrderDto {
   @IsInt()
   @Min(2)
+  @Max(20)
   participantCount!: number;
 
   @IsString()
@@ -54,7 +56,22 @@ export class GroupOrderDto {
 
   @IsString()
   addressId!: string;
+}
 
+export interface GroupOrderItemInput {
+  dishId: string;
+  quantity: number;
+  spice?: string;
+  sweetness?: string;
+}
+
+export class GroupItemsDto {
   @IsArray()
-  items!: Array<{ dishId: string; quantity: number; spice?: string; sweetness?: string }>;
+  items!: GroupOrderItemInput[];
+}
+
+export class JoinGroupOrderDto {
+  @IsOptional()
+  @IsString()
+  displayName?: string;
 }

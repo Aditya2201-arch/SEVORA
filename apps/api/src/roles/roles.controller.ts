@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, UseGuards } from "@nestjs/co
 import { RoleType } from "@prisma/client";
 import { AuthUser, AuthenticatedUser } from "../auth/auth.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
-import { AddRoleDto, SelectInitialRolesDto, SwitchRoleDto } from "./roles.dto";
+import { AddRoleDto, SelectInitialRolesDto, StaffRoleDto, SwitchRoleDto } from "./roles.dto";
 import { Roles } from "./roles.decorator";
 import { RolesGuard } from "./roles.guard";
 import { RolesService } from "./roles.service";
@@ -54,5 +54,19 @@ export class RolesController {
   @UseGuards(RolesGuard)
   reject(@AuthUser() user: AuthenticatedUser, @Param("roleId") roleId: string) {
     return this.roles.rejectRole(user, roleId);
+  }
+
+  @Get("admin/staff")
+  @Roles(RoleType.ADMIN)
+  @UseGuards(RolesGuard)
+  staff() {
+    return this.roles.staffUsers();
+  }
+
+  @Post("admin/staff")
+  @Roles(RoleType.ADMIN)
+  @UseGuards(RolesGuard)
+  addStaff(@AuthUser() user: AuthenticatedUser, @Body() dto: StaffRoleDto) {
+    return this.roles.addStaffRole(user, dto.phone);
   }
 }

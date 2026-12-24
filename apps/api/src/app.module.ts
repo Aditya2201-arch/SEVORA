@@ -9,6 +9,7 @@ import { OrdersModule } from "./orders/orders.module";
 import { CatalogModule } from "./catalog/catalog.module";
 import { CustomersModule } from "./customers/customers.module";
 import { FullWorkflowModule } from "./full-workflow/full-workflow.module";
+import { BackofficeModule } from "./backoffice/backoffice.module";
 import { ConfigModule } from "@nestjs/config";
 
 @Module({
@@ -22,6 +23,7 @@ import { ConfigModule } from "@nestjs/config";
     CatalogModule,
     OrdersModule,
     FullWorkflowModule,
+    BackofficeModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -175,7 +175,36 @@ class _AuthGateState extends State<AuthGate> {
   @override
   Widget build(BuildContext context) {
     if (_step == "loading") {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1C75B),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Text("S", style: TextStyle(color: Color(0xFF173729), fontFamily: "serif", fontSize: 26, fontWeight: FontWeight.w900)),
+                  ),
+                  const SizedBox(width: 10),
+                  const Text("SEVORA", style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Text("Ab ghar ki yaad nahi, ghar ka khaana.", style: TextStyle(color: Colors.black54, fontSize: 13)),
+              const SizedBox(height: 20),
+              const CircularProgressIndicator(),
+            ],
+          ),
+        ),
+      );
     }
     if (_step == "app" && _profile != null) {
       return RoleHome(
@@ -199,13 +228,25 @@ class _AuthGateState extends State<AuthGate> {
               padding: const EdgeInsets.all(24),
               shrinkWrap: true,
               children: [
-                const CircleAvatar(
-                  radius: 32,
-                  backgroundColor: Color(0xFFF1C75B),
-                  child: Text("S", style: TextStyle(fontSize: 30, color: Color(0xFF173729), fontWeight: FontWeight.w900)),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1C75B),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Text("S", style: TextStyle(fontSize: 26, color: Color(0xFF173729), fontFamily: "serif", fontWeight: FontWeight.w900)),
+                    ),
+                    const SizedBox(width: 10),
+                    const Text("SEVORA", style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                  ],
                 ),
-                const SizedBox(height: 18),
-                const Text("Ab ghar ki yaad nahi,\nghar ka khaana.", textAlign: TextAlign.center, style: TextStyle(fontFamily: "serif", fontSize: 30, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 12),
+                const Text("Ab ghar ki yaad nahi, ghar ka khaana.", textAlign: TextAlign.center, style: TextStyle(fontFamily: "serif", fontSize: 16, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 const Text("Home-cooked meals from kitchens around Srinagar Garhwal.", textAlign: TextAlign.center),
                 const SizedBox(height: 24),
@@ -406,9 +447,32 @@ class _RoleHomeState extends State<RoleHome> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          "SEVORA",
-          style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2),
+        title: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1C75B),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Text(
+                "S",
+                style: TextStyle(
+                  color: Color(0xFF173729),
+                  fontFamily: "serif",
+                  fontWeight: FontWeight.w900,
+                  fontSize: 22,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text(
+              "SEVORA",
+              style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2),
+            ),
+          ],
         ),
         centerTitle: false,
         backgroundColor: const Color(0xFFF7F5EF),
@@ -445,13 +509,7 @@ class _RoleHomeState extends State<RoleHome> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text(
-            "Ghar ka khaana, abhi",
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              fontFamily: "serif",
-              fontWeight: FontWeight.w800,
-            ),
-          ),
+          Text("Choose your order", style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 14),
           GridView.builder(
             shrinkWrap: true,

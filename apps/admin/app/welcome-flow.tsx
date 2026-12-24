@@ -4,11 +4,18 @@ import { FormEvent, useState } from "react";
 
 const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
 
+function readableApiError(cause: unknown, fallback: string): string {
+  if (cause instanceof TypeError && cause.message.toLowerCase().includes("fetch")) {
+    return `Cannot reach the SEVORA API at ${api}. Start the API and check NEXT_PUBLIC_API_URL and CORS.`;
+  }
+  return cause instanceof Error ? cause.message : fallback;
+}
+
 interface SessionProfile {
   id: string;
   phone: string;
   displayName: string | null;
-  activeRole: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN";
+  activeRole: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN" | "STAFF";
   roles: Array<{ role: string; status: string }>;
 }
 
@@ -49,7 +56,7 @@ export function WelcomeFlow({
       setTestOtp(result.testOtp ?? "");
       setStep("otp");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not send your verification code.");
+      setError(readableApiError(cause, "Could not send your verification code."));
     } finally {
       setBusy(false);
     }
@@ -84,7 +91,7 @@ export function WelcomeFlow({
       const profile = await loadProfile(nextTokens.accessToken);
       onComplete(profile, nextTokens);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not verify your phone.");
+      setError(readableApiError(cause, "Could not verify your phone."));
     } finally {
       setBusy(false);
     }
@@ -111,7 +118,7 @@ export function WelcomeFlow({
       if (!response.ok) throw new Error(profile.message ?? "Could not set up your roles.");
       onComplete(profile, tokens);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not set up your roles.");
+      setError(readableApiError(cause, "Could not set up your roles."));
     } finally {
       setBusy(false);
     }
@@ -137,9 +144,12 @@ export function WelcomeFlow({
   return (
     <main className="welcome-shell">
       <section className="welcome-brand">
-        <div className="welcome-mark">S</div>
+        <div className="welcome-logo">
+          <div className="welcome-mark" aria-hidden="true">S</div>
+          <strong>SEVORA</strong>
+        </div>
         <p className="eyebrow">SRINAGAR GARHWAL · UTTARAKHAND</p>
-        <h1>Ab ghar ki yaad nahi,<br />ghar ka khaana.</h1>
+        <p className="welcome-tagline">Ab ghar ki yaad nahi, ghar ka khaana.</p>
         <p>Discover food cooked with care in the homes around you.</p>
         <div className="welcome-art" aria-hidden="true"><span>स्वाद</span><i>✳</i></div>
       </section>

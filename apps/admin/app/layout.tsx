@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SEVORA Admin",
-  description: "SEVORA operations dashboard",
+  title: "SEVORA",
+  description: "Home-cooked food from kitchens around you",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

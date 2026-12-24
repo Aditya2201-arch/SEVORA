@@ -6,9 +6,12 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix("api");
   app.enableCors({
-    origin: process.env.ADMIN_WEB_ORIGIN ?? "http://localhost:3000",
+    origin: [
+      process.env.ADMIN_WEB_ORIGIN ?? "http://localhost:3000",
+      process.env.BACKOFFICE_WEB_ORIGIN ?? "http://localhost:3002",
+    ],
     allowedHeaders: ["Content-Type", "Authorization"],
-    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
   app.useGlobalPipes(
     new ValidationPipe({

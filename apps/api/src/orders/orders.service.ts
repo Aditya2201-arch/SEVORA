@@ -134,11 +134,16 @@ export class OrdersService {
           providerPaymentId: dto.providerPaymentId ?? `test_${payment.id}`,
         },
       });
-      return tx.order.update({
+      const paidOrder = await tx.order.update({
         where: { id: order.id },
         data: { status: OrderStatus.PAYMENT_CONFIRMED },
         include: { items: true, payments: true },
       });
+      await tx.groupOrder.updateMany({
+        where: { orderId: order.id, status: "PAYMENT_PENDING" },
+        data: { status: "ORDERED" },
+      });
+      return paidOrder;
     });
   }
 

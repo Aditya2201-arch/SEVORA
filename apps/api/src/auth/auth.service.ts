@@ -97,15 +97,47 @@ export class AuthService {
       throw new UnauthorizedException("Invalid OTP");
     }
 
+    const configuredAdmins = (process.env.SEVORA_ADMIN_PHONES ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .map((value) => this.normalizePhone(value));
+    const isConfiguredAdmin = configuredAdmins.includes(phone);
     const user = await this.prisma.$transaction(async (tx) => {
       await tx.otpChallenge.update({
         where: { id: challenge.id },
         data: { consumedAt: new Date() },
       });
-      return tx.user.upsert({
+      const verifiedUser = await tx.user.upsert({
         where: { phone },
         update: { phoneVerified: true },
         create: { phone, phoneVerified: true },
+        include: { roles: true },
+      });
+      if (isConfiguredAdmin) {
+        await tx.userRole.upsert({
+          where: { userId_role: { userId: verifiedUser.id, role: RoleType.ADMIN } },
+          update: { status: RoleStatus.ACTIVE, verifiedAt: new Date() },
+          create: {
+            userId: verifiedUser.id,
+            role: RoleType.ADMIN,
+            status: RoleStatus.ACTIVE,
+            verifiedAt: new Date(),
+          },
+        });
+        await tx.userRole.upsert({
+          where: { userId_role: { userId: verifiedUser.id, role: RoleType.CUSTOMER } },
+          update: { status: RoleStatus.ACTIVE, verifiedAt: new Date() },
+          create: {
+            userId: verifiedUser.id,
+            role: RoleType.CUSTOMER,
+            status: RoleStatus.ACTIVE,
+            verifiedAt: new Date(),
+          },
+        });
+      }
+      return tx.user.findUniqueOrThrow({
+        where: { id: verifiedUser.id },
         include: { roles: true },
       });
     });

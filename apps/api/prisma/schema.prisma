@@ -12,6 +12,7 @@ enum RoleType {
   KITCHEN
   RIDER
   ADMIN
+  STAFF
 }
 
 enum RoleStatus {
@@ -127,6 +128,7 @@ model Kitchen {
   documents      KitchenDocument[]
   dishes         Dish[]
   orders         Order[]
+  groupOrders    GroupOrder[]
   @@index([online, paused])
 }
 
@@ -144,6 +146,7 @@ model Dish {
   id          String                 @id @default(cuid())
   kitchenId   String
   name        String
+  dishType    String                 @default("SAVOURY")
   imageUrl    String?
   basePricePaise Int
   portionsLeft Int                  @default(0)
@@ -195,6 +198,7 @@ model Address {
   longitude Decimal?
   user      User     @relation(fields: [userId], references: [id])
   orders    Order[]
+  groupOrders GroupOrder[]
 }
 
 model Order {
@@ -240,12 +244,21 @@ model OrderItem {
 }
 
 model GroupOrder {
-  id          String            @id @default(cuid())
-  orderId     String            @unique
-  organiserId String
-  invitation  String            @unique
+  id               String             @id @default(cuid())
+  orderId          String?            @unique
+  organiserId      String
+  invitation       String             @unique
   participantCount Int
-  order       Order             @relation(fields: [orderId], references: [id])
+  joinedCount      Int                @default(1)
+  kitchenId        String
+  addressId        String
+  items            Json               @default("[]")
+  status           String             @default("COLLECTING")
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  order            Order?             @relation(fields: [orderId], references: [id])
+  kitchen          Kitchen            @relation(fields: [kitchenId], references: [id])
+  address          Address            @relation(fields: [addressId], references: [id])
   participants GroupParticipant[]
 }
 
@@ -254,8 +267,11 @@ model GroupParticipant {
   groupOrderId String
   userId       String?
   displayName  String
+  items        Json       @default("[]")
   joinedAt     DateTime   @default(now())
   groupOrder   GroupOrder @relation(fields: [groupOrderId], references: [id])
+
+  @@unique([groupOrderId, userId])
 }
 
 model CustomRequest {
@@ -263,6 +279,7 @@ model CustomRequest {
   orderId     String?        @unique
   customerId  String
   description String
+  kitchenIds  String[]       @default([])
   status      String         @default("OPEN")
   createdAt   DateTime       @default(now())
   order       Order?         @relation(fields: [orderId], references: [id])

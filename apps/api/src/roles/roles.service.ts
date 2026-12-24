@@ -80,7 +80,7 @@ export class RolesService {
     return this.me(userId);
   }
 
-  async switchRole(userId: string, role: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN") {
+  async switchRole(userId: string, role: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN" | "STAFF") {
     const roleType = RoleType[role];
     const assignment = await this.prisma.userRole.findUnique({
       where: { userId_role: { userId, role: roleType } },
@@ -121,6 +121,55 @@ export class RolesService {
       include: { user: { select: { id: true, phone: true, displayName: true } } },
       orderBy: { createdAt: "asc" },
     });
+  }
+
+  async staffUsers() {
+    return this.prisma.userRole.findMany({
+      where: { role: RoleType.STAFF, status: RoleStatus.ACTIVE },
+      include: { user: { select: { id: true, phone: true, displayName: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  async addStaffRole(actor: AuthenticatedUser, phoneInput: string) {
+    const digits = phoneInput.replace(/\D/g, "");
+    const phone = digits.length === 10
+      ? `+91${digits}`
+      : digits.length === 12 && digits.startsWith("91")
+        ? `+${digits}`
+        : `+${digits}`;
+    if (digits.length < 10 || digits.length > 15) {
+      throw new BadRequestException("Enter a valid staff phone number");
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { phone },
+      select: { id: true, phone: true, displayName: true },
+    });
+    if (!user) throw new NotFoundException("The staff member must sign in once before they can be added");
+
+    const role = await this.prisma.$transaction(async (tx) => {
+      const staffRole = await tx.userRole.upsert({
+        where: { userId_role: { userId: user.id, role: RoleType.STAFF } },
+        update: { status: RoleStatus.ACTIVE, verifiedAt: new Date() },
+        create: {
+          userId: user.id,
+          role: RoleType.STAFF,
+          status: RoleStatus.ACTIVE,
+          verifiedAt: new Date(),
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: "GRANT_STAFF_ROLE",
+          entityType: "USER_ROLE",
+          entityId: staffRole.id,
+          metadata: { userId: user.id, phone: user.phone },
+        },
+      });
+      return staffRole;
+    });
+    return { ...role, user };
   }
 
   async approveRole(actor: AuthenticatedUser, roleId: string) {

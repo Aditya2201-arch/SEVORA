@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -10,11 +11,52 @@ import { PrismaService } from "../prisma/prisma.service";
 import {
   CustomOfferDto,
   CustomRequestDto,
+  GroupItemsDto,
+  GroupOrderItemInput,
   GroupOrderDto,
   RiderOnlineDto,
   RiderOtpDto,
   ScheduledOrderDto,
 } from "./full-workflow.dto";
+
+function parseGroupItems(value: unknown): GroupOrderItemInput[] {
+  if (!Array.isArray(value)) throw new BadRequestException("Group order items are invalid");
+  return value.map((entry) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      throw new BadRequestException("Group order items are invalid");
+    }
+    const item = entry as Record<string, unknown>;
+    if (
+      typeof item.dishId !== "string"
+      || typeof item.quantity !== "number"
+      || !Number.isSafeInteger(item.quantity)
+      || item.quantity < 1
+      || item.quantity > 20
+      || (item.spice !== undefined && typeof item.spice !== "string")
+      || (item.sweetness !== undefined && typeof item.sweetness !== "string")
+    ) {
+      throw new BadRequestException("Group order items are invalid");
+    }
+    return {
+      dishId: item.dishId,
+      quantity: item.quantity,
+      ...(typeof item.spice === "string" ? { spice: item.spice } : {}),
+      ...(typeof item.sweetness === "string" ? { sweetness: item.sweetness } : {}),
+    };
+  });
+}
+
+function groupItemsToJson(items: GroupOrderItemInput[]): Prisma.InputJsonArray {
+  return items.map((item) => {
+    const jsonItem: Prisma.InputJsonObject = {
+      dishId: item.dishId,
+      quantity: item.quantity,
+      ...(item.spice ? { spice: item.spice } : {}),
+      ...(item.sweetness ? { sweetness: item.sweetness } : {}),
+    };
+    return jsonItem;
+  });
+}
 
 @Injectable()
 export class FullWorkflowService {
@@ -121,6 +163,7 @@ export class FullWorkflowService {
     ]);
     if (!kitchen) throw new NotFoundException("Kitchen not found");
     if (!address) throw new NotFoundException("Address not found");
+    if (dto.items.length === 0) throw new BadRequestException("Add at least one dish to the scheduled order");
     const dishIds = dto.items.map((item) => item.dishId);
     const dishes = await this.prisma.dish.findMany({
       where: {
@@ -132,9 +175,15 @@ export class FullWorkflowService {
     if (dishes.length !== new Set(dishIds).size) {
       throw new ConflictException("Scheduled order contains unavailable dishes");
     }
+    for (const item of dto.items) {
+      if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) {
+        throw new BadRequestException("Dish quantities must be positive whole numbers");
+      }
+    }
     const quantity = dto.items.reduce((sum, item) => sum + item.quantity, 0);
     const foodPaise = quantity * 4570;
-    const order = await this.prisma.order.create({
+    const totalPaise = foodPaise + 1500 + quantity * 300 + 130;
+    return this.prisma.order.create({
       data: {
         customerId,
         kitchenId: dto.kitchenId,
@@ -142,23 +191,34 @@ export class FullWorkflowService {
         variant: OrderVariant.SCHEDULED,
         status: OrderStatus.PLACED,
         scheduledAt,
-        totalPaise: foodPaise + 1500 + quantity * 300 + 130,
+        totalPaise,
         foodPaise,
         deliveryPaise: 1500,
         packagingPaise: quantity * 300,
         processingPaise: 130,
         commissionPaise: quantity * 457,
         items: {
-          create: dto.items.map((item) => ({
-            dish: { connect: { id: item.dishId } },
-            quantity: item.quantity,
-            unitPricePaise: 6500,
-            customisations: {} as Prisma.InputJsonValue,
-          })),
+          create: dto.items.map((item) => {
+            const dish = dishes.find((entry) => entry.id === item.dishId);
+            if (!dish) throw new ConflictException("Scheduled dish is no longer available");
+            return {
+              dish: { connect: { id: item.dishId } },
+              quantity: item.quantity,
+              unitPricePaise: dish.basePricePaise,
+              customisations: {} as Prisma.InputJsonValue,
+            };
+          }),
+        },
+        payments: {
+          create: {
+            provider: "TEST",
+            amountPaise: totalPaise,
+            status: "CREATED",
+            idempotencyKey: randomUUID(),
+          },
         },
       },
     });
-    return order;
   }
 
   async createCustomRequest(customerId: string, dto: CustomRequestDto) {
@@ -166,6 +226,7 @@ export class FullWorkflowService {
       data: {
         customerId,
         description: dto.description,
+        kitchenIds: dto.kitchenIds ?? [],
         status: "OPEN",
       },
     });
@@ -197,7 +258,9 @@ export class FullWorkflowService {
   }
 
   async createGroupOrder(customerId: string, dto: GroupOrderDto) {
-    if (dto.participantCount < 2) throw new ConflictException("At least two participants are required");
+    if (dto.participantCount < 2 || dto.participantCount > 20) {
+      throw new BadRequestException("Group orders must include 2 to 20 people");
+    }
     const [kitchen, address] = await Promise.all([
       this.prisma.kitchen.findFirst({
         where: {
@@ -213,29 +276,199 @@ export class FullWorkflowService {
     ]);
     if (!kitchen) throw new NotFoundException("Kitchen is not available for customer orders");
     if (!address) throw new NotFoundException("Address not found");
-    const dishIds = dto.items.map((item) => item.dishId);
-    const dishes = await this.prisma.dish.findMany({
-      where: {
-        id: { in: dishIds },
+    return this.prisma.groupOrder.create({
+      data: {
+        organiserId: customerId,
+        invitation: randomUUID(),
+        participantCount: dto.participantCount,
         kitchenId: dto.kitchenId,
-        active: true,
+        addressId: dto.addressId,
+      },
+      include: { kitchen: { select: { id: true, name: true } } },
+    });
+  }
+
+  async getGroupOrder(userId: string, invitation: string) {
+    const group = await this.prisma.groupOrder.findUnique({
+      where: { invitation },
+      include: {
+        kitchen: {
+          select: {
+            id: true,
+            name: true,
+            dishes: {
+              where: { active: true },
+              select: {
+                id: true,
+                name: true,
+                dishType: true,
+                basePricePaise: true,
+                portionsLeft: true,
+                prepTimeMinutes: true,
+              },
+            },
+          },
+        },
+        participants: {
+          orderBy: { joinedAt: "asc" },
+          select: { id: true, userId: true, displayName: true, items: true, joinedAt: true },
+        },
+        order: { select: { id: true, status: true, totalPaise: true } },
       },
     });
-    if (dishes.length !== new Set(dishIds).size) {
-      throw new ConflictException("Group order contains unavailable dishes");
+    if (!group) throw new NotFoundException("Group invitation not found");
+
+    const isOrganizer = group.organiserId === userId;
+    const participant = group.participants.find((entry) => entry.userId === userId);
+    return {
+      ...group,
+      isOrganizer,
+      hasJoined: isOrganizer || Boolean(participant),
+      currentUserItems: isOrganizer
+        ? parseGroupItems(group.items)
+        : participant
+          ? parseGroupItems(participant.items)
+          : [],
+    };
+  }
+
+  async joinGroupOrder(userId: string, invitation: string, displayName?: string) {
+    const group = await this.prisma.groupOrder.findUnique({
+      where: { invitation },
+      include: { participants: { select: { userId: true } } },
+    });
+    if (!group) throw new NotFoundException("Group invitation not found");
+    if (group.status !== "COLLECTING") throw new ConflictException("This group order is no longer collecting items");
+    if (group.organiserId !== userId && !group.participants.some((participant) => participant.userId === userId)) {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { displayName: true },
+      });
+      await this.prisma.$transaction(async (tx) => {
+        const capacity = await tx.groupOrder.updateMany({
+          where: {
+            id: group.id,
+            status: "COLLECTING",
+            joinedCount: { lt: group.participantCount },
+          },
+          data: { joinedCount: { increment: 1 } },
+        });
+        if (capacity.count !== 1) throw new ConflictException("This group order is full");
+        await tx.groupParticipant.create({
+          data: {
+            groupOrderId: group.id,
+            userId,
+            displayName: displayName?.trim() || user?.displayName || "Guest",
+          },
+        });
+      });
     }
-    const type = dto.participantCount === 2 ? "DUO" : "GROUP";
-    const quantity = dto.items.reduce((sum, item) => sum + item.quantity, 0);
+    return this.getGroupOrder(userId, invitation);
+  }
+
+  async saveGroupOrderItems(userId: string, invitation: string, dto: GroupItemsDto) {
+    const group = await this.prisma.groupOrder.findUnique({
+      where: { invitation },
+      include: { participants: { select: { id: true, userId: true } } },
+    });
+    if (!group) throw new NotFoundException("Group invitation not found");
+    if (group.status !== "COLLECTING") throw new ConflictException("This group order is no longer collecting items");
+    if (!Array.isArray(dto.items)) throw new BadRequestException("Provide a list of dishes");
+
+    const items = parseGroupItems(dto.items);
+    const dishIds = [...new Set(items.map((item) => item.dishId))];
+    const dishes = dishIds.length
+      ? await this.prisma.dish.findMany({
+        where: { id: { in: dishIds }, kitchenId: group.kitchenId, active: true },
+        select: { id: true, portionsLeft: true },
+      })
+      : [];
+    if (dishes.length !== dishIds.length) throw new ConflictException("Group order contains unavailable dishes");
+    const dishById = new Map(dishes.map((dish) => [dish.id, dish]));
+    for (const item of items) {
+      const dish = dishById.get(item.dishId);
+      if (!dish || dish.portionsLeft < item.quantity) {
+        throw new ConflictException("A dish does not have enough portions available");
+      }
+    }
+
+    if (group.organiserId === userId) {
+      await this.prisma.groupOrder.update({
+        where: { id: group.id },
+        data: { items: groupItemsToJson(items) },
+      });
+    } else {
+      const participant = group.participants.find((entry) => entry.userId === userId);
+      if (!participant) throw new ForbiddenException("Join this group before adding dishes");
+      await this.prisma.groupParticipant.update({
+        where: { id: participant.id },
+        data: { items: groupItemsToJson(items) },
+      });
+    }
+    return this.getGroupOrder(userId, invitation);
+  }
+
+  async checkoutGroupOrder(userId: string, invitation: string) {
+    const group = await this.prisma.groupOrder.findUnique({
+      where: { invitation },
+      include: { participants: { select: { items: true } } },
+    });
+    if (!group) throw new NotFoundException("Group invitation not found");
+    if (group.organiserId !== userId) throw new ForbiddenException("Only the organiser can pay for this group order");
+    if (group.status !== "COLLECTING" || group.orderId) {
+      throw new ConflictException("This group order has already been checked out");
+    }
+
+    const items = [
+      ...parseGroupItems(group.items),
+      ...group.participants.flatMap((participant) => parseGroupItems(participant.items)),
+    ];
+    if (items.length === 0) throw new BadRequestException("Add dishes before checking out");
+    const requestedByDish = new Map<string, number>();
+    for (const item of items) {
+      requestedByDish.set(item.dishId, (requestedByDish.get(item.dishId) ?? 0) + item.quantity);
+    }
+    const [kitchen, address, dishes] = await Promise.all([
+      this.prisma.kitchen.findFirst({
+        where: { id: group.kitchenId, online: true, paused: false },
+        select: { id: true },
+      }),
+      this.prisma.address.findFirst({
+        where: { id: group.addressId, userId },
+        select: { id: true },
+      }),
+      this.prisma.dish.findMany({
+        where: { id: { in: [...requestedByDish.keys()] }, kitchenId: group.kitchenId, active: true },
+        select: { id: true, portionsLeft: true },
+      }),
+    ]);
+    if (!kitchen) throw new ConflictException("The selected kitchen is currently unavailable");
+    if (!address) throw new ConflictException("The organiser's delivery address is no longer available");
+    if (dishes.length !== requestedByDish.size) throw new ConflictException("Group order contains unavailable dishes");
+    for (const [dishId, requested] of requestedByDish) {
+      const dish = dishes.find((entry) => entry.id === dishId);
+      if (!dish || dish.portionsLeft < requested) {
+        throw new ConflictException("Group order exceeds the remaining portions");
+      }
+    }
+
+    const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
     const foodPaise = quantity * 4100;
     const totalPaise = foodPaise + 500 + quantity * 300 + 100;
-
     return this.prisma.$transaction(async (tx) => {
+      for (const [dishId, requested] of requestedByDish) {
+        const updated = await tx.dish.updateMany({
+          where: { id: dishId, portionsLeft: { gte: requested } },
+          data: { portionsLeft: { decrement: requested } },
+        });
+        if (updated.count !== 1) throw new ConflictException("Group dish portions changed; try again");
+      }
       const order = await tx.order.create({
         data: {
-          customerId,
-          kitchenId: dto.kitchenId,
-          addressId: dto.addressId,
-          variant: type === "DUO" ? OrderVariant.DUO : OrderVariant.GROUP,
+          customerId: userId,
+          kitchenId: group.kitchenId,
+          addressId: group.addressId,
+          variant: group.participantCount === 2 ? OrderVariant.DUO : OrderVariant.GROUP,
           status: OrderStatus.PLACED,
           totalPaise,
           foodPaise,
@@ -244,7 +477,7 @@ export class FullWorkflowService {
           processingPaise: 100,
           commissionPaise: quantity * 410,
           items: {
-            create: dto.items.map((item) => ({
+            create: items.map((item) => ({
               dish: { connect: { id: item.dishId } },
               quantity: item.quantity,
               unitPricePaise: 5000,
@@ -264,13 +497,9 @@ export class FullWorkflowService {
           },
         },
       });
-      await tx.groupOrder.create({
-        data: {
-          orderId: order.id,
-          organiserId: customerId,
-          invitation: randomUUID(),
-          participantCount: dto.participantCount,
-        },
+      await tx.groupOrder.update({
+        where: { id: group.id },
+        data: { orderId: order.id, status: "PAYMENT_PENDING" },
       });
       return tx.order.findUnique({
         where: { id: order.id },

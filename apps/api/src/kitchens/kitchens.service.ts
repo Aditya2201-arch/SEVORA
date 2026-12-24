@@ -119,6 +119,7 @@ export class KitchensService {
       data: {
         kitchenId: kitchen.id,
         name: dto.name,
+        dishType: dto.dishType ?? "SAVOURY",
         imageUrl: dto.imageUrl,
         basePricePaise: dto.basePricePaise,
         portionsLeft: dto.portionsLeft,
@@ -141,6 +142,7 @@ export class KitchensService {
       where: { id: dishId },
       data: {
         name: dto.name,
+        dishType: dto.dishType,
         imageUrl: dto.imageUrl,
         basePricePaise: dto.basePricePaise,
         portionsLeft: dto.portionsLeft,

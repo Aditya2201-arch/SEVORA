@@ -15,6 +15,29 @@ async function main(): Promise<void> {
       },
     },
   });
+  await prisma.userRole.upsert({
+    where: { userId_role: { userId: customer.id, role: RoleType.KITCHEN } },
+    update: { status: RoleStatus.ACTIVE, verifiedAt: new Date() },
+    create: {
+      userId: customer.id,
+      role: RoleType.KITCHEN,
+      status: RoleStatus.ACTIVE,
+      verifiedAt: new Date(),
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { phone: "+919999999002" },
+    update: {},
+    create: {
+      phone: "+919999999002",
+      phoneVerified: true,
+      displayName: "Sample Customer",
+      roles: {
+        create: { role: RoleType.CUSTOMER, status: RoleStatus.ACTIVE },
+      },
+    },
+  });
 
   await prisma.user.upsert({
     where: { phone: "+919999999000" },
@@ -54,6 +77,15 @@ async function main(): Promise<void> {
             preparationMode: "MADE_TO_ORDER",
             prepTimeMinutes: 50,
             spiceOptions: ["MILD", "MEDIUM", "HOT"],
+          },
+          {
+            name: "Kheer",
+            dishType: "SWEET",
+            basePricePaise: 5500,
+            portionsLeft: 8,
+            preparationMode: "MADE_TO_ORDER",
+            prepTimeMinutes: 35,
+            spiceOptions: [],
           },
         ],
       },

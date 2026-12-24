@@ -2,14 +2,16 @@
 
 import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { WelcomeFlow } from "./welcome-flow";
+import { searchDishCatalog, type DishReference } from "./dish-catalog";
 
-type Role = "Customer" | "Home Kitchen" | "Rider" | "Settings" | "Admin";
+type Role = "Customer" | "Home Kitchen" | "Rider" | "Settings";
 type UserRole = "CUSTOMER" | "KITCHEN" | "RIDER";
 
 interface DishListing {
   id: string;
   kitchenId: string;
   name: string;
+  dishType: "SAVOURY" | "SWEET";
   kitchen: string;
   price: number;
   left: number;
@@ -17,6 +19,7 @@ interface DishListing {
   image: string;
   prep: string;
   ownKitchen: boolean;
+  availableNow: boolean;
 }
 
 interface CartItem {
@@ -36,15 +39,63 @@ interface UserSession {
   id: string;
   phone: string;
   displayName: string | null;
-  activeRole: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN";
+  activeRole: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN" | "STAFF";
   roles: Array<{ role: string; status: string }>;
 }
 
 const sampleDishes: DishListing[] = [
-  { id: "sample-ap", kitchenId: "sample-own-kitchen", name: "Aloo Puri", kitchen: "Garhwali Rasoi", price: 65, left: 8, mode: "Ready Now", image: "AP", prep: "25 min", ownKitchen: true },
-  { id: "sample-dc", kitchenId: "sample-pahadi", name: "Dal Chawal", kitchen: "Pahadi Maa", price: 65, left: 4, mode: "Made to Order", image: "DC", prep: "50 min", ownKitchen: false },
-  { id: "sample-ka", kitchenId: "sample-mountain", name: "Kafuli", kitchen: "Mountain Kitchen", price: 65, left: 6, mode: "Made to Order", image: "KA", prep: "45 min", ownKitchen: false },
+  { id: "sample-ap", kitchenId: "sample-own-kitchen", name: "Aloo Puri", dishType: "SAVOURY", kitchen: "Garhwali Rasoi", price: 65, left: 8, mode: "Ready Now", image: "AP", prep: "25 min", ownKitchen: true, availableNow: false },
+  { id: "sample-dc", kitchenId: "sample-pahadi", name: "Dal Chawal", dishType: "SAVOURY", kitchen: "Pahadi Maa", price: 65, left: 4, mode: "Made to Order", image: "DC", prep: "50 min", ownKitchen: false, availableNow: true },
+  { id: "sample-ka", kitchenId: "sample-mountain", name: "Kafuli", dishType: "SAVOURY", kitchen: "Mountain Kitchen", price: 65, left: 6, mode: "Made to Order", image: "KA", prep: "45 min", ownKitchen: false, availableNow: true },
+  { id: "sample-kheer", kitchenId: "sample-mountain", name: "Kheer", dishType: "SWEET", kitchen: "Mountain Kitchen", price: 55, left: 5, mode: "Made to Order", image: "KH", prep: "35 min", ownKitchen: false, availableNow: true },
 ];
+
+interface CatalogDishResponse {
+  id: string;
+  kitchenId: string;
+  name: string;
+  dishType: "SAVOURY" | "SWEET";
+  basePricePaise: number;
+  portionsLeft: number;
+  preparationMode: string;
+  prepTimeMinutes: number;
+  kitchen: { id: string; name: string; online?: boolean; paused?: boolean };
+}
+
+function mapCatalogDish(dish: CatalogDishResponse): DishListing {
+  return {
+    id: dish.id,
+    kitchenId: dish.kitchenId,
+    name: dish.name,
+    dishType: dish.dishType,
+    kitchen: dish.kitchen.name,
+    price: dish.basePricePaise / 100,
+    left: dish.portionsLeft,
+    mode: dish.preparationMode === "READY_NOW" ? "Ready Now" : "Made to Order",
+    image: dish.name.slice(0, 2).toUpperCase(),
+    prep: `${dish.prepTimeMinutes} min`,
+    ownKitchen: false,
+    availableNow: dish.kitchen.online !== false && dish.kitchen.paused !== true && dish.portionsLeft > 0,
+  };
+}
+
+async function searchCatalogDishes(query: string, signal: AbortSignal): Promise<DishListing[]> {
+  const token = window.sessionStorage.getItem("sevora.accessToken");
+  if (!token) throw new Error("Sign in to search the full SEVORA kitchen catalog.");
+  const response = await fetch(
+    `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/catalog/search?q=${encodeURIComponent(query)}`,
+    { headers: { Authorization: `Bearer ${token}` }, signal },
+  );
+  const result = (await response.json()) as CatalogDishResponse[] | { message?: string };
+  if (!response.ok) {
+    const message = !Array.isArray(result) && typeof result.message === "string"
+      ? result.message
+      : "Could not search dishes.";
+    throw new Error(message);
+  }
+  if (!Array.isArray(result)) throw new Error("Dish search returned an invalid response.");
+  return result.map(mapCatalogDish);
+}
 
 export default function Home() {
   const [role, setRole] = useState<Role>("Customer");
@@ -57,11 +108,11 @@ export default function Home() {
   const [paused, setPaused] = useState(false);
   const [kitchenSetupNeeded, setKitchenSetupNeeded] = useState(false);
   const [participants, setParticipants] = useState(2);
-  const [adminAccess, setAdminAccess] = useState(false);
   const [session, setSession] = useState<UserSession | null>(null);
   const [showWelcome, setShowWelcome] = useState(false);
   const [bootstrapped, setBootstrapped] = useState(false);
   const [catalog, setCatalog] = useState<DishListing[]>(sampleDishes);
+  const [catalogLoadedForSession, setCatalogLoadedForSession] = useState(false);
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
 
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
@@ -82,14 +133,13 @@ export default function Home() {
       })
       .then(async (user) => {
         setSession(user);
-        setAdminAccess(user.roles.some((item) => item.role === "ADMIN" && item.status === "ACTIVE"));
         setRole(
           user.activeRole === "KITCHEN"
             ? "Home Kitchen"
             : user.activeRole === "RIDER"
               ? "Rider"
-              : user.activeRole === "ADMIN"
-                ? "Admin"
+              : user.activeRole === "ADMIN" || user.activeRole === "STAFF"
+                ? "Settings"
                 : "Customer",
         );
       })
@@ -129,51 +179,89 @@ export default function Home() {
   }, [session]);
 
   useEffect(() => {
-    if (session?.activeRole !== "CUSTOMER") return;
+    if (session?.activeRole !== "CUSTOMER") {
+      setCatalogLoadedForSession(false);
+      return;
+    }
     const token = window.sessionStorage.getItem("sevora.accessToken");
     if (!token) return;
 
-    Promise.all([
-      fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/catalog/dishes`, {
+    setCatalogLoadedForSession(false);
+    let active = true;
+    let catalogErrorShown = false;
+    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+    const loadCatalog = async () => {
+      const response = await fetch(`${api}/catalog/dishes`, {
         headers: { Authorization: `Bearer ${token}` },
-      }),
-      fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/customers/addresses`, {
-        headers: { Authorization: `Bearer ${token}` },
-      }),
-    ])
-      .then(async ([catalogResponse, addressResponse]) => {
-        if (!catalogResponse.ok || !addressResponse.ok) {
-          throw new Error("Could not load your menu or delivery addresses.");
+      });
+      if (!response.ok) throw new Error("Could not refresh currently available dishes.");
+      const result = await response.json() as CatalogDishResponse[];
+      if (active) {
+        setCatalog(result.map(mapCatalogDish));
+        setCatalogLoadedForSession(true);
+      }
+      catalogErrorShown = false;
+    };
+    const refreshCatalog = () => {
+      void loadCatalog().catch((error: unknown) => {
+        if (active && !catalogErrorShown) {
+          notify(error instanceof Error ? error.message : "Could not refresh currently available dishes.");
+          catalogErrorShown = true;
         }
-        const [catalogResult, addressResult] = await Promise.all([
-          catalogResponse.json() as Promise<Array<{
-            id: string;
-            kitchenId: string;
-            name: string;
-            basePricePaise: number;
-            portionsLeft: number;
-            preparationMode: string;
-            prepTimeMinutes: number;
-            kitchen: { id: string; name: string };
-          }>>,
-          addressResponse.json() as Promise<CustomerAddress[]>,
-        ]);
-        setCatalog(catalogResult.map((dish) => ({
-          id: dish.id,
-          kitchenId: dish.kitchenId,
-          name: dish.name,
-          kitchen: dish.kitchen.name,
-          price: dish.basePricePaise / 100,
-          left: dish.portionsLeft,
-          mode: dish.preparationMode === "READY_NOW" ? "Ready Now" : "Made to Order",
-          image: dish.name.slice(0, 2).toUpperCase(),
-          prep: `${dish.prepTimeMinutes} min`,
-          ownKitchen: false,
-        })));
-        setAddresses(addressResult);
-      })
-      .catch((error: unknown) => notify(error instanceof Error ? error.message : "Could not load customer data."));
+      });
+    };
+    const loadAddresses = async () => {
+      const response = await fetch(`${api}/customers/addresses`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error("Could not load your delivery addresses.");
+      const result = await response.json() as CustomerAddress[];
+      if (active) setAddresses(result);
+    };
+
+    refreshCatalog();
+    void loadAddresses().catch((error: unknown) =>
+      notify(error instanceof Error ? error.message : "Could not load your delivery addresses."),
+    );
+    const interval = window.setInterval(refreshCatalog, 15000);
+    window.addEventListener("focus", refreshCatalog);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshCatalog);
+    };
   }, [session]);
+
+  useEffect(() => {
+    if (!session || session.activeRole !== "CUSTOMER" || !catalogLoadedForSession || cart.length === 0) return;
+
+    const reconciled: CartItem[] = [];
+    const unavailable: string[] = [];
+    for (const item of cart) {
+      const byId = catalog.find((dish) => dish.id === item.dish.id && dish.left > 0);
+      const match = byId ?? catalog.find((dish) =>
+        dish.name.trim().toLocaleLowerCase() === item.dish.name.trim().toLocaleLowerCase()
+        && dish.left > 0
+        && (reconciled.length === 0 || dish.kitchenId === reconciled[0].dish.kitchenId),
+      );
+      if (!match) {
+        unavailable.push(item.dish.name);
+        continue;
+      }
+      reconciled.push({
+        dish: match,
+        quantity: Math.min(item.quantity, match.left),
+      });
+    }
+
+    const changed = reconciled.length !== cart.length || reconciled.some((item, index) =>
+      item.dish.id !== cart[index]?.dish.id || item.quantity !== cart[index]?.quantity,
+    );
+    if (changed) setCart(reconciled);
+    if (unavailable.length > 0) {
+      notify(`${[...new Set(unavailable)].join(", ")} ${unavailable.length === 1 ? "is" : "are"} not available from an online kitchen and ${unavailable.length === 1 ? "was" : "were"} removed from your cart.`);
+    }
+  }, [cart, catalog, catalogLoadedForSession, session]);
   const today = useMemo(
     () => new Intl.DateTimeFormat("en-IN", { weekday: "long", month: "short", day: "numeric" }).format(new Date()),
     [],
@@ -202,12 +290,10 @@ export default function Home() {
   }
 
   async function changeRole(nextRole: Role) {
-    if (nextRole === "Admin" && !adminAccess) return;
     const roleTypes: Partial<Record<Role, string>> = {
       Customer: "CUSTOMER",
       "Home Kitchen": "KITCHEN",
       Rider: "RIDER",
-      Admin: "ADMIN",
     };
     const roleType = nextRole === "Settings" && (session?.activeRole === "KITCHEN" || session?.activeRole === "RIDER")
       ? "CUSTOMER"
@@ -336,11 +422,18 @@ export default function Home() {
         : []
       : ["Rider" as const]),
     "Settings",
-    ...(adminAccess ? ["Admin" as const] : []),
   ];
 
   if (!bootstrapped) {
-    return <main className="welcome-loading" aria-label="Loading SEVORA">SEVORA</main>;
+    return (
+      <main className="welcome-loading" aria-label="Loading SEVORA">
+        <div className="splash-brand">
+          <div className="brand-mark" aria-hidden="true">S</div>
+          <strong>SEVORA</strong>
+          <small>Ab ghar ki yaad nahi, ghar ka khaana.</small>
+        </div>
+      </main>
+    );
   }
   if (showWelcome) {
     return (
@@ -354,14 +447,13 @@ export default function Home() {
           window.sessionStorage.setItem("sevora.accessToken", tokens.accessToken);
           window.sessionStorage.setItem("sevora.refreshToken", tokens.refreshToken);
           setSession(profile);
-          setAdminAccess(profile.roles.some((item) => item.role === "ADMIN" && item.status === "ACTIVE"));
           setRole(
             profile.activeRole === "KITCHEN"
               ? "Home Kitchen"
               : profile.activeRole === "RIDER"
                 ? "Rider"
-                : profile.activeRole === "ADMIN"
-                  ? "Admin"
+                : profile.activeRole === "ADMIN" || profile.activeRole === "STAFF"
+                  ? "Settings"
                   : "Customer",
           );
           setShowWelcome(false);
@@ -402,7 +494,11 @@ export default function Home() {
         <header className="topbar">
           <div>
             <p className="eyebrow">{today}</p>
-            <h1>{role === "Customer" ? "Ghar ka khaana, abhi" : `${role} workspace`}</h1>
+            <div className="topbar-brand">
+              <span className="brand-mark topbar-brand-mark" aria-hidden="true">S</span>
+              <h1>SEVORA</h1>
+            </div>
+            <p className="topbar-context">{role === "Customer" ? "Customer" : `${role} workspace`}</p>
           </div>
           <div className="top-actions">
             {role === "Customer" && (
@@ -423,13 +519,17 @@ export default function Home() {
             session={session}
             notify={notify}
             onClose={() => setCartOpen(false)}
+            onSignIn={() => setShowWelcome(true)}
           />
         ) : role === "Customer" && (
           <CustomerView
             orderView={orderView}
             setOrderView={setOrderView}
+            session={session}
             onAddDish={addToCart}
             dishes={catalog}
+            addresses={addresses}
+            setAddresses={setAddresses}
             notify={notify}
             participants={participants}
             setParticipants={setParticipants}
@@ -466,12 +566,10 @@ export default function Home() {
               window.sessionStorage.removeItem("sevora.accessToken");
               window.sessionStorage.removeItem("sevora.refreshToken");
               setSession(null);
-              setAdminAccess(false);
               setShowWelcome(true);
             }}
           />
         )}
-        {role === "Admin" && <AdminView notify={notify} />}
       </section>
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
@@ -556,6 +654,9 @@ function SettingsView({
   const [language, setLanguage] = useState("English");
   const [notifications, setNotifications] = useState(true);
   const [reminders, setReminders] = useState(true);
+  const canOpenBackoffice = session?.roles.some(
+    (item) => (item.role === "ADMIN" || item.role === "STAFF") && item.status === "ACTIVE",
+  ) ?? false;
 
   useEffect(() => {
     const activeRoles = session?.roles
@@ -645,6 +746,13 @@ function SettingsView({
         <div><h2>Account & privacy</h2><p className="settings-help">Admin controls are available only to authorised SEVORA staff.</p></div>
         <button className="secondary" onClick={onLogout}>Sign out</button>
       </section>
+      {canOpenBackoffice && (
+        <section className="panel">
+          <div className="panel-title"><div><h2>Company workspace</h2><p className="settings-help">Restricted company tools live in the separate internal app.</p></div>
+            <a className="secondary backoffice-link" href={process.env.NEXT_PUBLIC_BACKOFFICE_URL ?? "http://localhost:3002"}>Open backoffice</a>
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -682,6 +790,7 @@ function CartCheckout({
   session,
   notify,
   onClose,
+  onSignIn,
 }: {
   cart: CartItem[];
   setCart: Dispatch<SetStateAction<CartItem[]>>;
@@ -690,6 +799,7 @@ function CartCheckout({
   session: UserSession | null;
   notify: (message: string) => void;
   onClose: () => void;
+  onSignIn: () => void;
 }) {
   const [addressId, setAddressId] = useState(addresses[0]?.id ?? "");
   const [line1, setLine1] = useState("");
@@ -841,9 +951,14 @@ function CartCheckout({
             </div>
           )}
 
-          {!session && <p className="test-otp">Interactive preview only: sign in with a configured API to create an order.</p>}
+          {!session && (
+            <div className="test-otp">
+              Preview cart: sign in with the configured API to place this order.
+              <button className="text-button" type="button" onClick={onSignIn}>Sign in to checkout</button>
+            </div>
+          )}
           {error && <p className="form-error" role="alert">{error}</p>}
-          <button className="primary full" disabled={busy || cart.length === 0} onClick={() => void placeOrder()}>
+          <button className="primary full" disabled={busy || cart.length === 0 || !session} onClick={() => void placeOrder()}>
             {busy ? "Placing order..." : "Confirm order and test payment"}
           </button>
         </>
@@ -855,20 +970,304 @@ function CartCheckout({
 function CustomerView({
   orderView,
   setOrderView,
+  session,
   onAddDish,
   dishes,
+  addresses,
+  setAddresses,
   notify,
   participants,
   setParticipants,
 }: {
   orderView: string;
   setOrderView: (value: string) => void;
+  session: UserSession | null;
   onAddDish: (dish: DishListing) => void;
   dishes: DishListing[];
+  addresses: CustomerAddress[];
+  setAddresses: Dispatch<SetStateAction<CustomerAddress[]>>;
   notify: (message: string) => void;
   participants: number;
   setParticipants: (value: number) => void;
 }) {
+  const availableDishes = useMemo(
+    () => dishes.filter((dish) => !dish.ownKitchen && dish.left > 0),
+    [dishes],
+  );
+  const availableKitchens = useMemo(
+    () => [...new Map(availableDishes.map((dish) => [dish.kitchenId, dish.kitchen])).entries()],
+    [availableDishes],
+  );
+  const [scheduleDishId, setScheduleDishId] = useState("");
+  const [scheduleQuery, setScheduleQuery] = useState("");
+  const [scheduleSearchResults, setScheduleSearchResults] = useState<DishListing[]>([]);
+  const [scheduleSearchError, setScheduleSearchError] = useState("");
+  const [groupKitchenId, setGroupKitchenId] = useState(availableKitchens[0]?.[0] ?? "");
+  const [selectedAddressId, setSelectedAddressId] = useState(addresses[0]?.id ?? "");
+  const [showAddressForm, setShowAddressForm] = useState(addresses.length === 0);
+  const [addressLine, setAddressLine] = useState("");
+  const [postalCode, setPostalCode] = useState("");
+  const [scheduleDate, setScheduleDate] = useState(
+    () => new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+  );
+  const [scheduleTime, setScheduleTime] = useState("19:30");
+  const [scheduleQuantity, setScheduleQuantity] = useState(1);
+  const [customQuery, setCustomQuery] = useState("");
+  const [customDishId, setCustomDishId] = useState("");
+  const [customSearchResults, setCustomSearchResults] = useState<DishListing[]>([]);
+  const [customSearchError, setCustomSearchError] = useState("");
+  const [customDishType, setCustomDishType] = useState<"SAVOURY" | "SWEET">("SAVOURY");
+  const [customReferenceDish, setCustomReferenceDish] = useState<DishReference | null>(null);
+  const [customQuantity, setCustomQuantity] = useState(1);
+  const [spice, setSpice] = useState("MEDIUM");
+  const [sweetness, setSweetness] = useState("MEDIUM");
+  const [salt, setSalt] = useState("STANDARD");
+  const [oil, setOil] = useState("NO_PREFERENCE");
+  const [dietaryPreference, setDietaryPreference] = useState("NO_PREFERENCE");
+  const [allergies, setAllergies] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [groupInvitation, setGroupInvitation] = useState("");
+
+  const scheduleDish = [...availableDishes, ...scheduleSearchResults].find((dish) => dish.id === scheduleDishId);
+  const customDish = [...availableDishes, ...customSearchResults].find((dish) => dish.id === customDishId);
+  const customIsSweet = customDish
+    ? customDish.dishType === "SWEET"
+    : customReferenceDish
+      ? customReferenceDish.dishType === "SWEET"
+      : customDishType === "SWEET";
+  const searchResults = customDishId ? [] : customSearchResults;
+  const scheduleCatalogSuggestions = searchDishCatalog(scheduleQuery, 8)
+    .filter((entry) => !scheduleSearchResults.some((dish) => dish.name.toLowerCase() === entry.name.toLowerCase()));
+  const customCatalogSuggestions = customDishId || customReferenceDish
+    ? []
+    : searchDishCatalog(customQuery, 8)
+      .filter((entry) => !customSearchResults.some((dish) => dish.name.toLowerCase() === entry.name.toLowerCase()));
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  useEffect(() => {
+    const query = scheduleQuery.trim();
+    if (query.length < 2) {
+      setScheduleSearchResults([]);
+      setScheduleSearchError("");
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    const timeout = window.setTimeout(() => {
+      const request = session
+        ? searchCatalogDishes(query, controller.signal)
+        : Promise.resolve(dishes.filter((dish) => !dish.ownKitchen && dish.name.toLowerCase().includes(query.toLowerCase())));
+      void request
+        .then((results) => {
+          if (active) {
+            setScheduleSearchResults(results);
+            setScheduleSearchError("");
+          }
+        })
+        .catch((error: unknown) => {
+          if (active && !(error instanceof DOMException && error.name === "AbortError")) {
+            setScheduleSearchResults([]);
+            setScheduleSearchError(error instanceof Error ? error.message : "Could not search dishes.");
+          }
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [dishes, scheduleQuery, session]);
+
+  useEffect(() => {
+    const query = customQuery.trim();
+    if (query.length < 2) {
+      setCustomSearchResults([]);
+      setCustomSearchError("");
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    const timeout = window.setTimeout(() => {
+      const request = session
+        ? searchCatalogDishes(query, controller.signal)
+        : Promise.resolve(dishes.filter((dish) => !dish.ownKitchen && dish.name.toLowerCase().includes(query.toLowerCase())));
+      void request
+        .then((results) => {
+          if (active) {
+            setCustomSearchResults(results);
+            setCustomSearchError("");
+          }
+        })
+        .catch((error: unknown) => {
+          if (active && !(error instanceof DOMException && error.name === "AbortError")) {
+            setCustomSearchResults([]);
+            setCustomSearchError(error instanceof Error ? error.message : "Could not search dishes.");
+          }
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [customQuery, dishes, session]);
+
+  useEffect(() => {
+    if (!groupKitchenId && availableKitchens.length) setGroupKitchenId(availableKitchens[0][0]);
+    if (!selectedAddressId && addresses.length) setSelectedAddressId(addresses[0].id);
+    if (addresses.length) setShowAddressForm(false);
+  }, [addresses, availableKitchens, groupKitchenId, selectedAddressId]);
+
+  async function postApi(path: string, body: Record<string, unknown>) {
+    const token = window.sessionStorage.getItem("sevora.accessToken");
+    if (!session || !token) throw new Error("Sign in to submit this request.");
+    const response = await fetch(
+      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}${path}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    const result = (await response.json()) as Record<string, unknown>;
+    if (!response.ok) {
+      throw new Error(typeof result.message === "string" ? result.message : "The request could not be completed.");
+    }
+    return result;
+  }
+
+  async function saveDeliveryAddress(): Promise<string> {
+    if (!addressLine.trim() || !postalCode.trim()) throw new Error("Enter an address and postal code.");
+    const result = await postApi("/customers/addresses", {
+      line1: addressLine.trim(),
+      postalCode: postalCode.trim(),
+      city: "Srinagar Garhwal",
+      state: "Uttarakhand",
+    });
+    if (typeof result.id !== "string") throw new Error("Address was saved without an ID.");
+    const address: CustomerAddress = {
+      id: result.id,
+      label: typeof result.label === "string" ? result.label : null,
+      line1: typeof result.line1 === "string" ? result.line1 : addressLine.trim(),
+      city: typeof result.city === "string" ? result.city : "Srinagar Garhwal",
+      postalCode: typeof result.postalCode === "string" ? result.postalCode : postalCode.trim(),
+    };
+    setAddresses((current) => [...current, address]);
+    setSelectedAddressId(address.id);
+    setShowAddressForm(false);
+    return address.id;
+  }
+
+  async function deliveryAddressId(): Promise<string> {
+    const id = selectedAddressId || (showAddressForm ? await saveDeliveryAddress() : "");
+    if (!id) throw new Error("Choose or add a delivery address.");
+    return id;
+  }
+
+  async function submitSchedule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setFeedback("");
+    try {
+      if (!scheduleDish) throw new Error("Choose an available dish to schedule.");
+      const addressId = await deliveryAddressId();
+      const order = await postApi("/scheduled-orders", {
+        kitchenId: scheduleDish.kitchenId,
+        addressId,
+        scheduledAt: new Date(`${scheduleDate}T${scheduleTime}:00`).toISOString(),
+        items: [{ dishId: scheduleDish.id, quantity: scheduleQuantity }],
+      });
+      if (typeof order.id !== "string") throw new Error("Scheduled order was created without an ID.");
+      await postApi(`/orders/${order.id}/test-payment`, {});
+      setFeedback(`Scheduled order ${order.id.slice(0, 8)} is confirmed. Test payment only; no money was charged.`);
+      notify("Scheduled order confirmed.");
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "Could not schedule this order.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCustomMeal(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setFeedback("");
+    try {
+      const dishName = customDish?.name ?? customQuery.trim();
+      if (!dishName) throw new Error("Search for a dish or type the dish you want.");
+      const customizationLines = [
+        `Dish: ${dishName}`,
+        `Type: ${customIsSweet ? "Sweet" : "Savory"}`,
+        `Servings: ${customQuantity}`,
+        ...(!customIsSweet ? [`Spice: ${spice}`] : []),
+        ...(customIsSweet ? [`Sweetness: ${sweetness}`] : []),
+        `Salt: ${salt}`,
+        `Oil: ${oil}`,
+        `Dietary preference: ${dietaryPreference}`,
+        `Allergies: ${allergies.trim() || "None specified"}`,
+        `Instructions: ${instructions.trim() || "None"}`,
+      ];
+      const kitchenIds = customDish
+        ? [customDish.kitchenId]
+        : [...new Set([
+          ...customSearchResults.map((dish) => dish.kitchenId),
+          ...(customSearchResults.length ? [] : availableDishes.map((dish) => dish.kitchenId)),
+        ])];
+      const result = await postApi("/custom-meals", {
+        description: customizationLines.join("\n"),
+        kitchenIds,
+      });
+      setFeedback(`Your custom meal request ${typeof result.id === "string" ? result.id.slice(0, 8) : ""} was sent to available kitchens.`);
+      notify("Custom meal request sent.");
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "Could not submit your custom meal.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitGroupOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setFeedback("");
+    setGroupInvitation("");
+    try {
+      if (!groupKitchenId) throw new Error("Choose an available kitchen for your group.");
+      const addressId = await deliveryAddressId();
+      const group = await postApi("/group-orders", {
+        participantCount: participants,
+        kitchenId: groupKitchenId,
+        addressId,
+      });
+      if (typeof group.invitation !== "string") throw new Error("Group invitation was created without a link.");
+      const invitation = group.invitation;
+      setGroupInvitation(invitation);
+      setFeedback("Invite created. Everyone can choose their own dishes; you will pay one combined bill at checkout.");
+      notify("Group invitation created.");
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "Could not create the group order.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyInvitation() {
+    const link = `${window.location.origin}/group/${groupInvitation}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      notify("Group invite link copied.");
+    } catch {
+      setFeedback(`Copy this group invite link: ${link}`);
+    }
+  }
+
+  const needsAddress = orderView === "scheduled" || orderView === "group";
+
   return (
     <>
       <nav className="section-tabs" aria-label="Order options">
@@ -894,79 +1293,249 @@ function CustomerView({
       </nav>
 
       <div id="customer-order-content">
-      {orderView === "available" && (
-        <div className="grid-three">
-          {dishes.filter((dish) => !dish.ownKitchen && dish.left > 0).map((dish) => (
-            <article className="dish-card" key={dish.name}>
-              <div className={`dish-art art-${dish.image}`}><span>{dish.image}</span></div>
-              <div className="dish-content">
-                <div className="dish-heading">
-                  <div><h3>{dish.name}</h3><p>{dish.kitchen}</p></div>
-                  <strong>Rs {dish.price}</strong>
+        {orderView === "available" && (
+          <div className="grid-three">
+            {availableDishes.map((dish) => (
+              <article className="dish-card" key={dish.id}>
+                <div className={`dish-art art-${dish.image}`}><span>{dish.image}</span></div>
+                <div className="dish-content">
+                  <div className="dish-heading">
+                    <div><h3>{dish.name}</h3><p>{dish.kitchen}</p></div>
+                    <strong>Rs {dish.price}</strong>
+                  </div>
+                  <div className="badges">
+                    <span className="green">Kitchen online</span>
+                    <span className={dish.mode === "Ready Now" ? "green" : "amber"}>{dish.mode}</span>
+                    <span>{dish.left} left</span>
+                    <span>{dish.prep}</span>
+                  </div>
+                  <button className="primary full" onClick={() => onAddDish(dish)}>
+                    Add to cart
+                  </button>
                 </div>
-                <div className="badges">
-                  <span className={dish.mode === "Ready Now" ? "green" : "amber"}>{dish.mode}</span>
-                  <span>{dish.left} left</span>
-                  <span>{dish.prep}</span>
-                </div>
-                <button className="primary full" onClick={() => onAddDish(dish)}>
-                  Add to cart
+              </article>
+            ))}
+            {availableDishes.length === 0 && <div className="panel empty-state">No kitchens are serving meals right now.</div>}
+          </div>
+        )}
+
+        {needsAddress && (
+          <section className="panel address-panel">
+            <div className="panel-title">
+              <h2>Delivery address</h2>
+              {addresses.length > 0 && (
+                <button className="text-button" type="button" onClick={() => setShowAddressForm(!showAddressForm)}>
+                  {showAddressForm ? "Choose saved" : "Add address"}
                 </button>
+              )}
+            </div>
+            {session ? showAddressForm ? (
+              <form className="form-grid" onSubmit={(event) => {
+                event.preventDefault();
+                setBusy(true);
+                void saveDeliveryAddress()
+                  .catch((error: unknown) => setFeedback(error instanceof Error ? error.message : "Could not save address."))
+                  .finally(() => setBusy(false));
+              }}>
+                <label>Address<input required value={addressLine} onChange={(event) => setAddressLine(event.target.value)} placeholder="House, street, locality" /></label>
+                <label>Postal code<input required value={postalCode} onChange={(event) => setPostalCode(event.target.value)} inputMode="numeric" /></label>
+                <button className="secondary" type="submit" disabled={busy}>Save address</button>
+              </form>
+            ) : (
+              <label className="setting-select">Saved address
+                <select value={selectedAddressId} onChange={(event) => setSelectedAddressId(event.target.value)}>
+                  <option value="">Choose an address</option>
+                  {addresses.map((address) => (
+                    <option key={address.id} value={address.id}>{address.label ?? address.line1}, {address.city} {address.postalCode}</option>
+                  ))}
+                </select>
+              </label>
+            ) : <p className="settings-help">Sign in and add a delivery address to place this order.</p>}
+          </section>
+        )}
+
+        {orderView === "scheduled" && (
+          <form className="panel" onSubmit={(event) => void submitSchedule(event)}>
+            <h2>Schedule a meal</h2>
+            <div className="form-grid">
+              <label className="wide">Search dishes across cuisines
+                <input
+                  value={scheduleQuery}
+                  onChange={(event) => {
+                    setScheduleQuery(event.target.value);
+                    setScheduleDishId("");
+                    setScheduleSearchResults([]);
+                  }}
+                  placeholder="Search SEVORA menus or dish ideas..."
+                  autoComplete="off"
+                />
+              </label>
+              <label>Date<input required type="date" min={tomorrow} value={scheduleDate} onChange={(event) => setScheduleDate(event.target.value)} /></label>
+              <label>Time<input required type="time" value={scheduleTime} onChange={(event) => setScheduleTime(event.target.value)} /></label>
+              <label>Portions<input required type="number" min="1" max="20" value={scheduleQuantity} onChange={(event) => setScheduleQuantity(Number(event.target.value))} /></label>
+            </div>
+            {scheduleSearchResults.length > 0 && !scheduleDishId && (
+              <div className="search-results" role="listbox" aria-label="Schedule dish search results">
+                {scheduleSearchResults.map((dish) => (
+                  <button key={dish.id} type="button" role="option" aria-selected={false} onClick={() => {
+                    setScheduleDishId(dish.id);
+                    setScheduleQuery(dish.name);
+                    setScheduleSearchResults([dish]);
+                  }}>
+                    <span><strong>{dish.name}</strong><small>{dish.kitchen}</small></span>
+                    <span>{dish.availableNow ? "Available now" : "Schedule for later"}</span>
+                  </button>
+                ))}
               </div>
-            </article>
-          ))}
-        </div>
-      )}
+            )}
+            {scheduleSearchError && <p className="form-error" role="alert">{scheduleSearchError}</p>}
+            {scheduleCatalogSuggestions.length > 0 && !scheduleDish && (
+              <div className="catalog-suggestions" role="listbox" aria-label="Catalog dish ideas">
+                <p>Dish ideas · not guaranteed to be on a nearby menu</p>
+                {scheduleCatalogSuggestions.map((dish) => (
+                  <button key={`${dish.cuisine}-${dish.name}`} type="button" role="option" onClick={() => {
+                    setCustomQuery(dish.name);
+                    setCustomReferenceDish(dish);
+                    setCustomDishType(dish.dishType);
+                    setOrderView("custom");
+                  }}>
+                    <span><strong>{dish.name}</strong><small>{dish.cuisine}</small></span>
+                    <span>Request from kitchens</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {scheduleQuery.trim().length >= 2 && !scheduleSearchError && scheduleSearchResults.length === 0 && !scheduleDish && (
+              <p className="settings-help">No matching SEVORA menu dish. You can send this as a custom meal request instead.</p>
+            )}
+            {scheduleDish && (
+              <div className="selected-dish">
+                <span><strong>{scheduleDish.name}</strong> · {scheduleDish.kitchen}<small>{scheduleDish.availableNow ? "Available now" : "Not available right now; scheduled for a future date"}</small></span>
+                <button className="text-button" type="button" onClick={() => {
+                  setScheduleDishId("");
+                  setScheduleQuery("");
+                }}>Change</button>
+              </div>
+            )}
+            {scheduleQuery.trim().length >= 2 && scheduleSearchResults.length === 0 && !scheduleSearchError && !scheduleDish && (
+              <button className="text-button" type="button" onClick={() => {
+                setCustomQuery(scheduleQuery);
+                setCustomReferenceDish(null);
+                setOrderView("custom");
+              }}>Create a custom request for “{scheduleQuery}”</button>
+            )}
+            {scheduleDish && <p className="settings-help">Final price is confirmed by the server. Scheduling a dish does not depend on its current availability.</p>}
+            <button className="primary" type="submit" disabled={busy || !scheduleDish}>{busy ? "Confirming..." : "Confirm scheduled order"}</button>
+            {feedback && <p className="form-feedback" role="status">{feedback}</p>}
+          </form>
+        )}
 
-      {orderView === "scheduled" && (
-        <div className="panel">
-          <h2>Schedule a meal</h2>
-          <div className="form-grid">
-            <label>Kitchen<select defaultValue="Pahadi Maa"><option>Pahadi Maa</option><option>Mountain Kitchen</option></select></label>
-            <label>Dish<select defaultValue="Dal Chawal"><option>Dal Chawal</option><option>Kafuli</option></select></label>
-            <label>Date<input type="date" defaultValue="2026-12-25" /></label>
-            <label>Time<input type="time" defaultValue="19:30" /></label>
-            <label>Quantity<input type="number" min="1" defaultValue="1" /></label>
-          </div>
-          <div className="price-row"><span>Final price</span><strong>Rs 65</strong></div>
-          <button className="primary" onClick={() => notify("Scheduled order confirmed")}>Confirm schedule</button>
-        </div>
-      )}
+        {orderView === "custom" && (
+          <form className="panel custom-meal-form" onSubmit={(event) => void submitCustomMeal(event)}>
+            <h2>Create your own meal</h2>
+            <p className="settings-help">Search across SEVORA kitchen menus or type a dish name that is not listed.</p>
+            <label className="wide">Search or enter a dish
+              <input
+                value={customQuery}
+                onChange={(event) => {
+                  setCustomQuery(event.target.value);
+                  setCustomDishId("");
+                  setCustomReferenceDish(null);
+                  setCustomSearchResults([]);
+                  setFeedback("");
+                }}
+                placeholder="Search the SEVORA catalog, or type your own..."
+                autoComplete="off"
+              />
+            </label>
+            {searchResults.length > 0 && (
+              <div className="search-results" role="listbox" aria-label="Available dishes">
+                {searchResults.map((dish) => (
+                  <button key={dish.id} type="button" role="option" aria-selected={customDishId === dish.id} onClick={() => {
+                    setCustomDishId(dish.id);
+                    setCustomReferenceDish(null);
+                    setCustomQuery(dish.name);
+                    setCustomDishType(dish.dishType);
+                  }}>
+                    <span><strong>{dish.name}</strong><small>{dish.kitchen}</small></span>
+                    <span>{dish.dishType === "SWEET" ? "Sweet" : "Savory"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {customCatalogSuggestions.length > 0 && (
+              <div className="catalog-suggestions" role="listbox" aria-label="Dish catalog ideas">
+                <p>Catalog ideas · availability depends on nearby kitchens</p>
+                {customCatalogSuggestions.map((dish) => (
+                  <button key={`${dish.cuisine}-${dish.name}`} type="button" role="option" onClick={() => {
+                    setCustomReferenceDish(dish);
+                    setCustomQuery(dish.name);
+                    setCustomDishType(dish.dishType);
+                  }}>
+                    <span><strong>{dish.name}</strong><small>{dish.cuisine}</small></span>
+                    <span>{dish.dishType === "SWEET" ? "Sweet" : "Savory"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {customSearchError && <p className="form-error" role="alert">{customSearchError}</p>}
+            {customQuery.trim().length >= 2 && !customSearchError && searchResults.length === 0 && !customDish && (
+              <p className="settings-help">No nearby kitchen menu matches this dish yet. You can choose a catalog idea or request any dish by name.</p>
+            )}
+            {customDish && <p className="dish-type-note">Selected from {customDish.kitchen}: {customIsSweet ? "sweet dish" : "savory dish"}.</p>}
+            {customReferenceDish && <p className="dish-type-note">Catalog idea from {customReferenceDish.cuisine}. Nearby kitchen availability is not guaranteed.</p>}
+            {!customDish && !customReferenceDish && customQuery.trim() && (
+              <label>Dish type
+                <select value={customDishType} onChange={(event) => setCustomDishType(event.target.value as "SAVOURY" | "SWEET")}>
+                  <option value="SAVOURY">Savory dish</option>
+                  <option value="SWEET">Sweet dish</option>
+                </select>
+              </label>
+            )}
+            <div className="form-grid">
+              {!customIsSweet && <label>Spice level<select value={spice} onChange={(event) => setSpice(event.target.value)}><option value="MILD">Mild</option><option value="MEDIUM">Medium</option><option value="HOT">Hot</option></select></label>}
+              {customIsSweet && <label>Sweetness<select value={sweetness} onChange={(event) => setSweetness(event.target.value)}><option value="LIGHT">Lightly sweet</option><option value="MEDIUM">Medium sweet</option><option value="VERY_SWEET">Extra sweet</option></select></label>}
+              <label>Salt<select value={salt} onChange={(event) => setSalt(event.target.value)}><option value="STANDARD">Standard</option><option value="LESS">Less salt</option><option value="NO_ADDED_SALT">No added salt</option></select></label>
+              <label>Oil<select value={oil} onChange={(event) => setOil(event.target.value)}><option value="NO_PREFERENCE">No preference</option><option value="MUSTARD">Mustard oil</option><option value="GHEE">Ghee</option><option value="VEGETABLE">Vegetable oil</option><option value="LESS_OIL">Use less oil</option></select></label>
+              <label>Dietary preference<select value={dietaryPreference} onChange={(event) => setDietaryPreference(event.target.value)}><option value="NO_PREFERENCE">No preference</option><option value="VEGETARIAN">Vegetarian</option><option value="VEGAN">Vegan</option><option value="JAIN">Jain</option></select></label>
+              <label>Portions<input required type="number" min="1" max="20" value={customQuantity} onChange={(event) => setCustomQuantity(Number(event.target.value))} /></label>
+            </div>
+            <label className="wide">Allergies or ingredients to avoid<textarea value={allergies} onChange={(event) => setAllergies(event.target.value)} placeholder="For example: peanuts, dairy, onion..." /></label>
+            <label className="wide">Anything else for the kitchen?<textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} placeholder="Describe how you would like this dish prepared..." /></label>
+            <button className="primary" type="submit" disabled={busy || !customQuery.trim()}>{busy ? "Sending request..." : "Send custom meal request"}</button>
+            {feedback && <p className="form-feedback" role="status">{feedback}</p>}
+            {!session && <p className="test-otp">Preview only: sign in to send this request to a kitchen.</p>}
+          </form>
+        )}
 
-      {orderView === "custom" && (
-        <div className="panel">
-          <h2>Create your own meal</h2>
-          <div className="choice-row">
-            <button className="choice active">Adjust a dish</button>
-            <button className="choice">Request a new dish</button>
-          </div>
-          <div className="form-grid">
-            <label>Spice<select><option>Mild</option><option>Medium</option><option>Hot</option></select></label>
-            <label>Sweetness<select><option>No preference</option><option>Low</option><option>Sweet</option></select></label>
-            <label>Salt<select><option>Kitchen standard</option><option>Less</option><option>More</option></select></label>
-            <label>Oil<select><option>Mustard oil</option><option>Refined oil</option><option>No preference</option></select></label>
-          </div>
-          <label className="wide">Instructions<textarea placeholder="Add any kitchen-supported instructions..." /></label>
-          <button className="primary" onClick={() => notify("Customisation sent for price approval")}>Review final price</button>
-        </div>
-      )}
-
-      {orderView === "group" && (
-        <div className="panel">
-          <h2>Group Order</h2>
-          <p>How many people are ordering?</p>
-          <div className="participant-control">
-            <button onClick={() => setParticipants(Math.max(2, participants - 1))}>-</button>
-            <strong>{participants}</strong>
-            <button onClick={() => setParticipants(participants + 1)}>+</button>
-          </div>
-          <div className="group-summary">
-            <span>{participants === 2 ? "DUO ORDER" : "GROUP ORDER"}</span>
-            <strong>Rs {participants * 50}</strong>
-          </div>
-          <button className="primary" onClick={() => notify("Invitation link copied")}>Create & share invitation</button>
-        </div>
-      )}
+        {orderView === "group" && (
+          <form className="panel" onSubmit={(event) => void submitGroupOrder(event)}>
+            <h2>Group Order</h2>
+            <label>Kitchen<select required value={groupKitchenId} onChange={(event) => setGroupKitchenId(event.target.value)}>
+              <option value="">Choose a kitchen</option>
+              {availableKitchens.map(([kitchenId, kitchenName]) => <option key={kitchenId} value={kitchenId}>{kitchenName}</option>)}
+            </select></label>
+            <p>How many people are ordering? (You plus your guests)</p>
+            <div className="participant-control">
+              <button type="button" aria-label="Remove one participant" onClick={() => setParticipants(Math.max(2, participants - 1))}>-</button>
+              <strong>{participants}</strong>
+              <button type="button" aria-label="Add one participant" onClick={() => setParticipants(Math.min(20, participants + 1))}>+</button>
+            </div>
+            <div className="group-summary">
+              <span>{participants} PEOPLE · ONE ORGANIZER PAYMENT</span>
+              <strong>Choose dishes after inviting</strong>
+            </div>
+            <button className="primary" type="submit" disabled={busy || !groupKitchenId}>{busy ? "Creating invite..." : "Create shareable invite"}</button>
+            {feedback && <p className="form-feedback" role="status">{feedback}</p>}
+            {groupInvitation && (
+              <div className="group-invitation">
+                <strong>Share this group order link</strong>
+                <a href={`/group/${groupInvitation}`}>/group/{groupInvitation}</a>
+                <button className="secondary" type="button" onClick={() => void copyInvitation()}>Copy invite link</button>
+              </div>
+            )}
+          </form>
+        )}
       </div>
     </>
   );
@@ -990,6 +1559,7 @@ function KitchenView({
   type MenuDish = {
     id: string;
     name: string;
+    dishType: "SAVOURY" | "SWEET";
     basePricePaise: number;
     portionsLeft: number;
     preparationMode: string;
@@ -1007,6 +1577,7 @@ function KitchenView({
   const [weekEarnings, setWeekEarnings] = useState<number | null>(null);
   const [showDishForm, setShowDishForm] = useState(false);
   const [dishName, setDishName] = useState("");
+  const [dishType, setDishType] = useState<"SAVOURY" | "SWEET">("SAVOURY");
   const [dishPrice, setDishPrice] = useState("");
   const [portions, setPortions] = useState("5");
   const [prepMinutes, setPrepMinutes] = useState("45");
@@ -1014,7 +1585,7 @@ function KitchenView({
 
   async function loadKitchenData() {
     if (!session) {
-      setMenu([{ id: "sample-ap", name: "Aloo Puri", basePricePaise: 6500, portionsLeft: 8, preparationMode: "READY_NOW", prepTimeMinutes: 25 }]);
+      setMenu([{ id: "sample-ap", name: "Aloo Puri", dishType: "SAVOURY", basePricePaise: 6500, portionsLeft: 8, preparationMode: "READY_NOW", prepTimeMinutes: 25 }]);
       return;
     }
     const token = window.sessionStorage.getItem("sevora.accessToken");
@@ -1062,6 +1633,7 @@ function KitchenView({
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({
             name: dishName,
+            dishType,
             basePricePaise: Math.round(Number(dishPrice) * 100),
             portionsLeft: Number(portions),
             preparationMode: "MADE_TO_ORDER",
@@ -1074,6 +1646,7 @@ function KitchenView({
       if (!response.ok) throw new Error(result.message ?? "Could not add menu item.");
       setMenu((current) => [...current, result]);
       setDishName("");
+      setDishType("SAVOURY");
       setDishPrice("");
       setShowDishForm(false);
       notify("Dish added to your menu.");
@@ -1137,13 +1710,14 @@ function KitchenView({
         <div className="panel-title"><h2>Today's menu</h2><button className="secondary" onClick={() => setShowDishForm(!showDishForm)}>Add dish</button></div>
         {showDishForm && <form className="form-grid" onSubmit={(event) => void addDish(event)}>
           <label>Dish name<input required value={dishName} onChange={(event) => setDishName(event.target.value)} /></label>
+          <label>Dish type<select value={dishType} onChange={(event) => setDishType(event.target.value as "SAVOURY" | "SWEET")}><option value="SAVOURY">Savory</option><option value="SWEET">Sweet</option></select></label>
           <label>Price (Rs)<input required type="number" min="1" step="0.01" value={dishPrice} onChange={(event) => setDishPrice(event.target.value)} /></label>
           <label>Portions<input required type="number" min="0" value={portions} onChange={(event) => setPortions(event.target.value)} /></label>
           <label>Preparation (minutes)<input required type="number" min="1" value={prepMinutes} onChange={(event) => setPrepMinutes(event.target.value)} /></label>
           <button className="primary" type="submit" disabled={busy}>{busy ? "Adding..." : "Save dish"}</button>
         </form>}
         <div className="table">
-          {menu.map((dish) => <div className="table-row" key={dish.id}><strong>{dish.name}</strong><span>{dish.preparationMode === "READY_NOW" ? "Ready Now" : "Made to Order"}</span><span>{dish.portionsLeft} portions</span><strong>Rs {(dish.basePricePaise / 100).toFixed(2)}</strong></div>)}
+          {menu.map((dish) => <div className="table-row" key={dish.id}><strong>{dish.name} <small>{dish.dishType === "SWEET" ? "Sweet" : "Savory"}</small></strong><span>{dish.preparationMode === "READY_NOW" ? "Ready Now" : "Made to Order"}</span><span>{dish.portionsLeft} portions</span><strong>Rs {(dish.basePricePaise / 100).toFixed(2)}</strong></div>)}
           {menu.length === 0 && <p className="settings-help">Your menu is empty. Add a dish to get started.</p>}
         </div>
       </section>
@@ -1179,39 +1753,6 @@ function RiderView({
           <button className="primary" onClick={() => notify("Route to kitchen started")}>Accept delivery</button>
         </div>
       </section>
-    </>
-  );
-}
-
-function AdminView({ notify }: { notify: (message: string) => void }) {
-  const [tab, setTab] = useState("overview");
-  return (
-    <>
-      <div className="admin-tabs">
-        {["overview", "Orders", "Kitchens", "Riders", "Settlements"].map((item) => (
-          <button key={item} className={tab === item.toLowerCase() ? "active" : ""} onClick={() => setTab(item.toLowerCase())}>{item}</button>
-        ))}
-      </div>
-      <div className="metric-grid">
-        <Metric label="Live orders" value="18" />
-        <Metric label="Active kitchens" value="24" />
-        <Metric label="Online riders" value="9" />
-        <Metric label="Today's GMV" value="Rs 12,480" />
-      </div>
-      <div className="two-column">
-        <section className="panel">
-          <div className="panel-title"><h2>Live orders</h2><button className="text-button" onClick={() => notify("Live map opened")}>Open dispatch map</button></div>
-          {[["#SV-1042", "Preparing", "2 x Aloo Puri"], ["#SV-1041", "Rider assigned", "1 x Dal Chawal"]].map(([id, status, meal]) => (
-            <div className="table-row" key={id}><strong>{id}</strong><span>{meal}</span><b>{status}</b></div>
-          ))}
-        </section>
-        <section className="panel">
-          <div className="panel-title"><h2>Pending approvals</h2><span className="status amber">3</span></div>
-          {[["Pahadi Maa", "Kitchen"], ["Rohit Rider", "Rider"]].map(([name, type]) => (
-            <div className="approval-row" key={name}><div><strong>{name}</strong><span>{type}</span></div><button className="secondary" onClick={() => notify(`${name} approved`)}>Approve</button></div>
-          ))}
-        </section>
-      </div>
     </>
   );
 }

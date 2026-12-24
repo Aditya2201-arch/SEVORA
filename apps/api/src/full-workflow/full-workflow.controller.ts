@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Patch, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Patch, Post, Put, UseGuards } from "@nestjs/common";
 import { RoleType } from "@prisma/client";
 import { AuthUser, AuthenticatedUser } from "../auth/auth.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -7,6 +7,8 @@ import { RolesGuard } from "../roles/roles.guard";
 import {
   CustomOfferDto,
   CustomRequestDto,
+  GroupItemsDto,
+  JoinGroupOrderDto,
   GroupOrderDto,
   RiderOnlineDto,
   RiderOtpDto,
@@ -75,5 +77,47 @@ export class FullWorkflowController {
   @UseGuards(RolesGuard)
   groupOrder(@AuthUser() user: AuthenticatedUser, @Body() dto: GroupOrderDto) {
     return this.workflow.createGroupOrder(user.sub, dto);
+  }
+
+  @Get("group-orders/:invitation")
+  @Roles(RoleType.CUSTOMER)
+  @UseGuards(RolesGuard)
+  getGroupOrder(
+    @AuthUser() user: AuthenticatedUser,
+    @Param("invitation") invitation: string,
+  ) {
+    return this.workflow.getGroupOrder(user.sub, invitation);
+  }
+
+  @Post("group-orders/:invitation/join")
+  @Roles(RoleType.CUSTOMER)
+  @UseGuards(RolesGuard)
+  joinGroupOrder(
+    @AuthUser() user: AuthenticatedUser,
+    @Param("invitation") invitation: string,
+    @Body() dto: JoinGroupOrderDto,
+  ) {
+    return this.workflow.joinGroupOrder(user.sub, invitation, dto.displayName);
+  }
+
+  @Put("group-orders/:invitation/items")
+  @Roles(RoleType.CUSTOMER)
+  @UseGuards(RolesGuard)
+  saveGroupItems(
+    @AuthUser() user: AuthenticatedUser,
+    @Param("invitation") invitation: string,
+    @Body() dto: GroupItemsDto,
+  ) {
+    return this.workflow.saveGroupOrderItems(user.sub, invitation, dto);
+  }
+
+  @Post("group-orders/:invitation/checkout")
+  @Roles(RoleType.CUSTOMER)
+  @UseGuards(RolesGuard)
+  checkoutGroupOrder(
+    @AuthUser() user: AuthenticatedUser,
+    @Param("invitation") invitation: string,
+  ) {
+    return this.workflow.checkoutGroupOrder(user.sub, invitation);
   }
 }

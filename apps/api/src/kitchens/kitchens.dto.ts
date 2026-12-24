@@ -57,6 +57,10 @@ export class CreateDishDto {
   name!: string;
 
   @IsOptional()
+  @IsIn(["SAVOURY", "SWEET"])
+  dishType?: "SAVOURY" | "SWEET";
+
+  @IsOptional()
   @IsString()
   imageUrl?: string;
 

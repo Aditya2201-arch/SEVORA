@@ -3,7 +3,7 @@ import { JwtModule } from "@nestjs/jwt";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
-import { TestOtpProvider } from "./otp-provider";
+import { TestOtpProvider, TwilioOtpProvider } from "./otp-provider";
 import { JwtAuthGuard } from "./jwt-auth.guard";
 
 @Module({
@@ -21,7 +21,12 @@ import { JwtAuthGuard } from "./jwt-auth.guard";
   providers: [
     AuthService,
     JwtAuthGuard,
-    { provide: "OTP_PROVIDER", useClass: TestOtpProvider },
+    {
+      provide: "OTP_PROVIDER",
+      useFactory: () => process.env.NODE_ENV === "production"
+        ? new TwilioOtpProvider()
+        : new TestOtpProvider(),
+    },
   ],
   exports: [AuthService, JwtAuthGuard, JwtModule],
 })

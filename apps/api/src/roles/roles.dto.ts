@@ -6,8 +6,13 @@ export class AddRoleDto {
 }
 
 export class SwitchRoleDto {
-  @IsIn(["CUSTOMER", "KITCHEN", "RIDER", "ADMIN"])
-  role!: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN";
+  @IsIn(["CUSTOMER", "KITCHEN", "RIDER", "ADMIN", "STAFF"])
+  role!: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN" | "STAFF";
+}
+
+export class StaffRoleDto {
+  @IsString()
+  phone!: string;
 }
 
 export class SelectInitialRolesDto {

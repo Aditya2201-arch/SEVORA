@@ -278,6 +278,31 @@ importers:
         specifier: ^5.9.2
         version: 5.9.3
 
+  apps/backoffice:
+    dependencies:
+      next:
+        specifier: ^15.5.4
+        version: 15.5.31(@babel/core@7.29.21(supports-color@8.1.1))(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.1.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@types/node':
+        specifier: ^24.5.2
+        version: 24.19.5
+      '@types/react':
+        specifier: ^19.1.16
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.1.9
+        version: 19.3.0(@types/react@19.3.4)
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
 packages:
 
   '@angular-devkit/core@19.2.24':
