@@ -501,6 +501,9 @@ export default function Home() {
             <p className="topbar-context">{role === "Customer" ? "Customer" : `${role} workspace`}</p>
           </div>
           <div className="top-actions">
+            {!session && (
+              <button className="secondary" onClick={() => setShowWelcome(true)}>Sign in</button>
+            )}
             {role === "Customer" && (
               <button className="cart-button" onClick={() => setCartOpen(true)}>
                 Cart <b>{cartCount}</b>
