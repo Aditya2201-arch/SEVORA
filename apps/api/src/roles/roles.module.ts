@@ -1,14 +1,19 @@
 import { Module } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
+import { ConfigModule, ConfigService } from "@nestjs/config";
 import { RolesController } from "./roles.controller";
 import { RolesGuard } from "./roles.guard";
 import { RolesService } from "./roles.service";
 
 @Module({
   imports: [
-    JwtModule.register({
-      secret: process.env.JWT_SECRET ?? "development-only-change-me",
-      signOptions: { expiresIn: "15m" },
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        secret: config.get<string>("JWT_SECRET", "development-only-change-me"),
+        signOptions: { expiresIn: "15m" },
+      }),
     }),
   ],
   controllers: [RolesController],

@@ -70,3 +70,5 @@ cd apps/mobile
 flutter pub get
 flutter run
 ```
+
+See [docs/setup/app-walkthrough.md](./docs/setup/app-walkthrough.md) for the first-launch walkthrough, sample credentials, role approvals, and setup details.

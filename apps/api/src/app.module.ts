@@ -9,9 +9,11 @@ import { OrdersModule } from "./orders/orders.module";
 import { CatalogModule } from "./catalog/catalog.module";
 import { CustomersModule } from "./customers/customers.module";
 import { FullWorkflowModule } from "./full-workflow/full-workflow.module";
+import { ConfigModule } from "@nestjs/config";
 
 @Module({
   imports: [
+    ConfigModule.forRoot({ isGlobal: true, envFilePath: [".env", "../../.env"] }),
     PrismaModule,
     AuthModule,
     RolesModule,

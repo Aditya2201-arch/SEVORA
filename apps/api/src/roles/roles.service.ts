@@ -26,6 +26,7 @@ export class RolesService {
       id: user.id,
       phone: user.phone,
       displayName: user.displayName,
+      activeRole: user.activeRole,
       roles: user.roles.map((role) => ({
         role: role.role,
         status: role.status,
@@ -91,6 +92,12 @@ export class RolesService {
       if (roleType !== RoleType.KITCHEN) {
         await tx.kitchen.updateMany({
           where: { ownerId: userId },
+          data: { online: false },
+        });
+      }
+      if (roleType !== RoleType.RIDER) {
+        await tx.rider.updateMany({
+          where: { userId },
           data: { online: false },
         });
       }

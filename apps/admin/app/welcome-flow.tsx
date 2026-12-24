@@ -1,0 +1,228 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+
+const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+interface SessionProfile {
+  id: string;
+  phone: string;
+  displayName: string | null;
+  activeRole: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN";
+  roles: Array<{ role: string; status: string }>;
+}
+
+interface Tokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+export function WelcomeFlow({
+  onComplete,
+  onPreview,
+}: {
+  onComplete: (profile: SessionProfile, tokens: Tokens) => void;
+  onPreview: () => void;
+}) {
+  const [step, setStep] = useState<"phone" | "otp" | "roles">("phone");
+  const [phone, setPhone] = useState("");
+  const [otp, setOtp] = useState("");
+  const [testOtp, setTestOtp] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [selectedRoles, setSelectedRoles] = useState<string[]>(["CUSTOMER"]);
+  const [tokens, setTokens] = useState<Tokens | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function requestOtp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${api}/auth/otp/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone }),
+      });
+      const result = (await response.json()) as { testOtp?: string; message?: string };
+      if (!response.ok) throw new Error(result.message ?? "Could not send your verification code.");
+      setTestOtp(result.testOtp ?? "");
+      setStep("otp");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not send your verification code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyOtp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${api}/auth/otp/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone, otp }),
+      });
+      const result = (await response.json()) as {
+        accessToken?: string;
+        refreshToken?: string;
+        user?: { roles: Array<{ role: string; status: string }> };
+        message?: string;
+      };
+      if (!response.ok || !result.accessToken || !result.refreshToken || !result.user) {
+        throw new Error(result.message ?? "Could not verify your phone.");
+      }
+
+      const nextTokens = { accessToken: result.accessToken, refreshToken: result.refreshToken };
+      if (result.user.roles.length === 0) {
+        setTokens(nextTokens);
+        setStep("roles");
+        return;
+      }
+      const profile = await loadProfile(nextTokens.accessToken);
+      onComplete(profile, nextTokens);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not verify your phone.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function chooseRoles(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!tokens) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${api}/roles/initial`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tokens.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          roles: selectedRoles.filter((role) => role !== "CUSTOMER"),
+          displayName: displayName.trim() || undefined,
+        }),
+      });
+      const profile = (await response.json()) as SessionProfile & { message?: string };
+      if (!response.ok) throw new Error(profile.message ?? "Could not set up your roles.");
+      onComplete(profile, tokens);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not set up your roles.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadProfile(accessToken: string): Promise<SessionProfile> {
+    const response = await fetch(`${api}/roles/me`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const profile = (await response.json()) as SessionProfile & { message?: string };
+    if (!response.ok) throw new Error(profile.message ?? "Could not load your account.");
+    return profile;
+  }
+
+  function toggleRole(role: string) {
+    setSelectedRoles((current) =>
+      role === "CUSTOMER"
+        ? current.includes(role) ? current.filter((value) => value !== role) : [...current, role]
+        : current.includes(role) ? current.filter((value) => value !== role) : [...current, role],
+    );
+  }
+
+  return (
+    <main className="welcome-shell">
+      <section className="welcome-brand">
+        <div className="welcome-mark">S</div>
+        <p className="eyebrow">SRINAGAR GARHWAL · UTTARAKHAND</p>
+        <h1>Ab ghar ki yaad nahi,<br />ghar ka khaana.</h1>
+        <p>Discover food cooked with care in the homes around you.</p>
+        <div className="welcome-art" aria-hidden="true"><span>स्वाद</span><i>✳</i></div>
+      </section>
+
+      <section className="welcome-card panel">
+        {step === "phone" && (
+          <>
+            <p className="eyebrow">Welcome to SEVORA</p>
+            <h2>Your neighbourhood, served at home.</h2>
+            <p>Sign in with your Indian mobile number to get started.</p>
+            <form onSubmit={requestOtp}>
+              <label className="setting-select">Mobile number
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  placeholder="+91 98765 43210"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  required
+                />
+              </label>
+              <button className="primary full" disabled={busy}>{busy ? "Sending code..." : "Continue with phone"}</button>
+            </form>
+            <button className="preview-link" onClick={onPreview}>Explore interactive preview without signing in</button>
+          </>
+        )}
+
+        {step === "otp" && (
+          <>
+            <p className="eyebrow">Phone verification</p>
+            <h2>Enter your code</h2>
+            <p>We sent a six-digit verification code to {phone}.</p>
+            <form onSubmit={verifyOtp}>
+              <label className="setting-select">Verification code
+                <input
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={otp}
+                  onChange={(event) => setOtp(event.target.value)}
+                  required
+                />
+              </label>
+              {testOtp && <p className="test-otp">Development OTP: <strong>{testOtp}</strong></p>}
+              <button className="primary full" disabled={busy}>{busy ? "Verifying..." : "Verify and continue"}</button>
+            </form>
+            <button className="preview-link" onClick={() => setStep("phone")}>Use a different phone number</button>
+          </>
+        )}
+
+        {step === "roles" && (
+          <>
+            <p className="eyebrow">One account, your choice</p>
+            <h2>How would you like to use SEVORA?</h2>
+            <p>You can add more roles later in Settings.</p>
+            <form onSubmit={chooseRoles}>
+              <label className="setting-select">Your name (optional)
+                <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+              </label>
+              <div className="onboarding-roles">
+                {[
+                  ["CUSTOMER", "Customer", "Order home-cooked meals nearby"],
+                  ["KITCHEN", "Home Kitchen", "Share your cooking with neighbours"],
+                  ["RIDER", "Delivery Partner", "Deliver meals with SEVORA"],
+                ].map(([value, title, description]) => (
+                  <label className={selectedRoles.includes(value) ? "onboarding-role selected" : "onboarding-role"} key={value}>
+                    <input
+                      type="checkbox"
+                      checked={selectedRoles.includes(value)}
+                      onChange={() => toggleRole(value)}
+                    />
+                    <span><strong>{title}</strong><small>{description}</small></span>
+                  </label>
+                ))}
+              </div>
+              <button className="primary full" disabled={busy || selectedRoles.length === 0}>
+                {busy ? "Setting up your account..." : "Continue"}
+              </button>
+            </form>
+          </>
+        )}
+
+        {error && <p className="form-error" role="alert">{error}</p>}
+      </section>
+    </main>
+  );
+}
