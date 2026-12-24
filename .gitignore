@@ -1,0 +1,12 @@
+node_modules/
+.pnpm-store/
+dist/
+.next/
+coverage/
+.env
+.env.local
+*.log
+.DS_Store
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.packages

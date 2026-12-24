@@ -1,0 +1,53 @@
+# SEVORA
+
+SEVORA is a hyperlocal homemade-food marketplace for Srinagar Garhwal, Uttarakhand.
+
+> Ab ghar ki yaad nahi, ghar ka khaana.
+
+## Repository structure
+
+- `apps/api`: NestJS REST API
+- `apps/admin`: Next.js operations dashboard
+- `apps/mobile`: Flutter mobile application
+- `docs`: architecture, database and setup documentation
+
+## Phase 1 setup
+
+Prerequisites:
+
+- Node.js 24 or newer
+- pnpm
+- Docker Desktop or PostgreSQL 16
+- Flutter SDK for mobile development
+
+Install dependencies:
+
+```powershell
+pnpm install
+```
+
+Start PostgreSQL:
+
+```powershell
+docker compose up postgres -d
+```
+
+Prepare the database:
+
+```powershell
+pnpm db:generate
+pnpm db:migrate
+pnpm db:seed
+```
+
+Run the API:
+
+```powershell
+pnpm --filter @sevora/api dev
+```
+
+Run the admin dashboard:
+
+```powershell
+pnpm --filter @sevora/admin dev
+```

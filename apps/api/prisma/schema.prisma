@@ -1,0 +1,353 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleType {
+  CUSTOMER
+  KITCHEN
+  RIDER
+  ADMIN
+}
+
+enum RoleStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  REJECTED
+}
+
+enum OrderStatus {
+  PLACED
+  PAYMENT_CONFIRMED
+  KITCHEN_ACCEPTED
+  PREPARING
+  RIDER_ASSIGNED
+  RIDER_AT_KITCHEN
+  PICKED_UP
+  DELIVERED
+  COMPLETED
+  EARNINGS_RECORDED
+  KITCHEN_REJECTED
+  NO_RIDER_AVAILABLE
+  DELAYED_PREPARATION
+  FAILED_DELIVERY
+  CANCELLED
+  REFUNDED
+}
+
+enum OrderVariant {
+  STANDARD
+  SCHEDULED
+  CUSTOM_MEAL_REQUEST
+  DUO
+  GROUP
+}
+
+model User {
+  id             String      @id @default(cuid())
+  phone          String      @unique
+  phoneVerified  Boolean     @default(false)
+  displayName    String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  roles          UserRole[]
+  addresses      Address[]
+  kitchens       Kitchen[]
+  riders         Rider[]
+  orders         Order[]     @relation("CustomerOrders")
+  notifications  Notification[]
+  auditLogs      AuditLog[]
+}
+
+model UserRole {
+  id         String     @id @default(cuid())
+  userId     String
+  role       RoleType
+  status     RoleStatus @default(PENDING)
+  verifiedAt DateTime?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  user       User       @relation(fields: [userId], references: [id])
+
+  @@unique([userId, role])
+  @@index([role, status])
+}
+
+model Kitchen {
+  id             String             @id @default(cuid())
+  ownerId        String
+  name           String
+  address        String
+  latitude       Decimal?
+  longitude      Decimal?
+  fssaiNumber    String?
+  online         Boolean            @default(false)
+  paused         Boolean            @default(false)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  owner          User               @relation(fields: [ownerId], references: [id])
+  documents      KitchenDocument[]
+  dishes         Dish[]
+  orders         Order[]
+  @@index([online, paused])
+}
+
+model KitchenDocument {
+  id         String   @id @default(cuid())
+  kitchenId  String
+  type       String
+  fileUrl    String
+  verifiedAt DateTime?
+  createdAt  DateTime @default(now())
+  kitchen    Kitchen  @relation(fields: [kitchenId], references: [id])
+}
+
+model Dish {
+  id          String                 @id @default(cuid())
+  kitchenId   String
+  name        String
+  imageUrl    String?
+  basePricePaise Int
+  portionsLeft Int                  @default(0)
+  preparationMode String
+  prepTimeMinutes Int
+  spiceOptions Json
+  active      Boolean                @default(true)
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  kitchen     Kitchen                @relation(fields: [kitchenId], references: [id])
+  customisations DishCustomisationOption[]
+  orderItems  OrderItem[]
+
+  @@index([kitchenId, active])
+}
+
+model DishCustomisationOption {
+  id             String  @id @default(cuid())
+  dishId         String
+  name           String
+  extraPricePaise Int    @default(0)
+  free           Boolean @default(false)
+  active         Boolean @default(true)
+  dish           Dish    @relation(fields: [dishId], references: [id])
+}
+
+model Rider {
+  id        String          @id @default(cuid())
+  userId    String
+  online    Boolean         @default(false)
+  radiusKm  Int             @default(8)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  user      User            @relation(fields: [userId], references: [id])
+  deliveries Delivery[]
+  locations RiderLocation[]
+  @@unique([userId])
+}
+
+model Address {
+  id        String   @id @default(cuid())
+  userId    String
+  label     String?
+  line1     String
+  city      String   @default("Srinagar Garhwal")
+  state     String   @default("Uttarakhand")
+  postalCode String
+  latitude  Decimal?
+  longitude Decimal?
+  user      User     @relation(fields: [userId], references: [id])
+  orders    Order[]
+}
+
+model Order {
+  id             String       @id @default(cuid())
+  customerId     String
+  kitchenId      String
+  addressId      String
+  status         OrderStatus  @default(PLACED)
+  variant        OrderVariant @default(STANDARD)
+  totalPaise     Int
+  foodPaise      Int
+  deliveryPaise  Int
+  packagingPaise Int
+  processingPaise Int
+  commissionPaise Int
+  scheduledAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  customer       User         @relation("CustomerOrders", fields: [customerId], references: [id])
+  kitchen        Kitchen      @relation(fields: [kitchenId], references: [id])
+  address        Address      @relation(fields: [addressId], references: [id])
+  items          OrderItem[]
+  groupOrder     GroupOrder?
+  customRequest  CustomRequest?
+  delivery       Delivery?
+  payments       Payment[]
+  refunds        Refund[]
+  ledgerEntries  LedgerEntry[]
+
+  @@index([status, createdAt])
+  @@index([kitchenId, status])
+}
+
+model OrderItem {
+  id             String  @id @default(cuid())
+  orderId        String
+  dishId         String
+  quantity       Int
+  unitPricePaise Int
+  customisations Json
+  order          Order   @relation(fields: [orderId], references: [id])
+  dish           Dish    @relation(fields: [dishId], references: [id])
+}
+
+model GroupOrder {
+  id          String            @id @default(cuid())
+  orderId     String            @unique
+  organiserId String
+  invitation  String            @unique
+  participantCount Int
+  order       Order             @relation(fields: [orderId], references: [id])
+  participants GroupParticipant[]
+}
+
+model GroupParticipant {
+  id           String     @id @default(cuid())
+  groupOrderId String
+  userId       String?
+  displayName  String
+  joinedAt     DateTime   @default(now())
+  groupOrder   GroupOrder @relation(fields: [groupOrderId], references: [id])
+}
+
+model CustomRequest {
+  id          String         @id @default(cuid())
+  orderId     String?        @unique
+  customerId  String
+  description String
+  status      String         @default("OPEN")
+  createdAt   DateTime       @default(now())
+  order       Order?         @relation(fields: [orderId], references: [id])
+  offers      CustomOffer[]
+}
+
+model CustomOffer {
+  id             String        @id @default(cuid())
+  customRequestId String
+  kitchenId      String
+  pricePaise     Int
+  prepTimeMinutes Int
+  status         String        @default("PENDING")
+  createdAt      DateTime      @default(now())
+  customRequest  CustomRequest @relation(fields: [customRequestId], references: [id])
+}
+
+model Delivery {
+  id              String   @id @default(cuid())
+  orderId         String   @unique
+  riderId         String?
+  status          String   @default("UNASSIGNED")
+  pickupOtp       String?
+  deliveryOtpHash String?
+  assignedAt      DateTime?
+  pickedUpAt      DateTime?
+  deliveredAt     DateTime?
+  order           Order    @relation(fields: [orderId], references: [id])
+  rider           Rider?   @relation(fields: [riderId], references: [id])
+}
+
+model RiderLocation {
+  id        String   @id @default(cuid())
+  riderId   String
+  latitude  Decimal
+  longitude Decimal
+  accuracyM Decimal?
+  recordedAt DateTime @default(now())
+  rider     Rider    @relation(fields: [riderId], references: [id])
+  @@index([riderId, recordedAt])
+}
+
+model Payment {
+  id                String   @id @default(cuid())
+  orderId           String
+  provider          String
+  providerPaymentId String?
+  amountPaise       Int
+  status            String
+  idempotencyKey    String   @unique
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  order             Order    @relation(fields: [orderId], references: [id])
+}
+
+model Refund {
+  id          String   @id @default(cuid())
+  orderId     String
+  amountPaise Int
+  reason      String
+  status      String
+  createdAt   DateTime @default(now())
+  order       Order    @relation(fields: [orderId], references: [id])
+}
+
+model LedgerEntry {
+  id            String   @id @default(cuid())
+  orderId       String
+  beneficiaryId String
+  beneficiaryType String
+  amountPaise   Int
+  immutable     Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  order         Order    @relation(fields: [orderId], references: [id])
+  settlements   Settlement[]
+
+  @@unique([orderId, beneficiaryId, beneficiaryType])
+  @@index([beneficiaryId, beneficiaryType])
+}
+
+model Settlement {
+  id             String        @id @default(cuid())
+  periodStart    DateTime
+  periodEnd      DateTime
+  status         String        @default("PENDING")
+  ledgerEntryId  String
+  paidAt         DateTime?
+  ledgerEntry    LedgerEntry   @relation(fields: [ledgerEntryId], references: [id])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  actor      User     @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+}
+
+model AppSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     Json
+  updatedAt DateTime @updatedAt
+}

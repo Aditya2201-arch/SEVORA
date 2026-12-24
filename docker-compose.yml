@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sevora-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sevora
+      POSTGRES_USER: sevora
+      POSTGRES_PASSWORD: sevora_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - sevora-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sevora -d sevora"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  sevora-postgres:
