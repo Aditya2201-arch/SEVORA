@@ -75,6 +75,9 @@ CREATE TABLE "Kitchen" (
     "fssaiNumber" TEXT,
     "online" BOOLEAN NOT NULL DEFAULT false,
     "paused" BOOLEAN NOT NULL DEFAULT false,
+    "operatingHours" JSONB NOT NULL DEFAULT '{"monday":{"open":"08:00","close":"22:00","closed":false}}',
+    "remindersEnabled" BOOLEAN NOT NULL DEFAULT true,
+    "reminderTimes" JSONB NOT NULL DEFAULT '["08:00","12:00","17:30"]',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 

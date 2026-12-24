@@ -25,3 +25,23 @@ Health check: `GET http://localhost:3001/api/health`
 - `PATCH /api/roles/admin/:roleId/reject`
 
 In test/development mode, OTP request returns `testOtp: "123456"`. It is never returned in production.
+
+## Kitchen endpoints
+
+- `GET /api/kitchens/me`
+- `POST /api/kitchens/profile`
+- `PATCH /api/kitchens/availability`
+- `PATCH /api/kitchens/pause`
+- `PATCH /api/kitchens/operating-hours`
+- `PATCH /api/kitchens/reminders`
+- `POST /api/kitchens/documents`
+- `POST /api/kitchens/dishes`
+- `PATCH /api/kitchens/dishes/:dishId`
+- `PATCH /api/kitchens/dishes/:dishId/availability`
+- `DELETE /api/kitchens/dishes/:dishId`
+- `POST /api/kitchens/dishes/:dishId/customisations`
+- `GET /api/kitchens/earnings/summary`
+- `PATCH /api/kitchens/admin/documents/:documentId/verify`
+- `PATCH /api/kitchens/admin/documents/:documentId/reject`
+
+Kitchen profile and menu endpoints require an active `KITCHEN` role. Document verification endpoints require an active `ADMIN` role.

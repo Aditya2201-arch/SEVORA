@@ -117,6 +117,9 @@ model Kitchen {
   fssaiNumber    String?
   online         Boolean            @default(false)
   paused         Boolean            @default(false)
+  operatingHours Json               @default("{\"monday\":{\"open\":\"08:00\",\"close\":\"22:00\",\"closed\":false}}")
+  remindersEnabled Boolean          @default(true)
+  reminderTimes   Json               @default("[\"08:00\",\"12:00\",\"17:30\"]")
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
   owner          User               @relation(fields: [ownerId], references: [id])
