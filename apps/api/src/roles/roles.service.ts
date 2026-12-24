@@ -1,0 +1,158 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { JwtService } from "@nestjs/jwt";
+import { RoleStatus, RoleType } from "@prisma/client";
+import { AuthenticatedUser } from "../auth/auth.decorator";
+import { PrismaService } from "../prisma/prisma.service";
+
+@Injectable()
+export class RolesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwt: JwtService,
+  ) {}
+
+  async me(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { roles: true },
+    });
+    if (!user) throw new NotFoundException("User not found");
+    return {
+      id: user.id,
+      phone: user.phone,
+      displayName: user.displayName,
+      roles: user.roles.map((role) => ({
+        role: role.role,
+        status: role.status,
+        verifiedAt: role.verifiedAt,
+      })),
+    };
+  }
+
+  async selectInitialRoles(
+    userId: string,
+    roles: Array<"CUSTOMER" | "KITCHEN" | "RIDER">,
+    displayName?: string,
+  ) {
+    const uniqueRoles = [...new Set<RoleType>([
+      RoleType.CUSTOMER,
+      ...roles.map((role) => RoleType[role]),
+    ])];
+    if (!uniqueRoles.includes(RoleType.CUSTOMER)) {
+      uniqueRoles.unshift(RoleType.CUSTOMER);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: { displayName: displayName ?? undefined },
+      });
+      await Promise.all(
+        uniqueRoles.map((role) =>
+          tx.userRole.upsert({
+            where: { userId_role: { userId, role } },
+            update: {},
+            create: {
+              userId,
+              role,
+              status: role === RoleType.CUSTOMER ? RoleStatus.ACTIVE : RoleStatus.PENDING,
+            },
+          }),
+        ),
+      );
+    });
+    return this.me(userId);
+  }
+
+  async addRole(userId: string, role: "KITCHEN" | "RIDER") {
+    const roleType = RoleType[role];
+    await this.prisma.userRole.upsert({
+      where: { userId_role: { userId, role: roleType } },
+      update: {},
+      create: { userId, role: roleType, status: RoleStatus.PENDING },
+    });
+    return this.me(userId);
+  }
+
+  async switchRole(userId: string, role: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN") {
+    const roleType = RoleType[role];
+    const assignment = await this.prisma.userRole.findUnique({
+      where: { userId_role: { userId, role: roleType } },
+    });
+    if (!assignment || assignment.status !== RoleStatus.ACTIVE) {
+      throw new ForbiddenException("Role is not active");
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { roles: true },
+    });
+    if (!user) throw new NotFoundException("User not found");
+    const accessToken = await this.jwt.signAsync({
+      sub: user.id,
+      activeRole: roleType,
+      roles: user.roles.map((item) => item.role),
+    });
+    return { accessToken, activeRole: roleType };
+  }
+
+  async pendingApprovals() {
+    return this.prisma.userRole.findMany({
+      where: { role: { in: [RoleType.KITCHEN, RoleType.RIDER] }, status: RoleStatus.PENDING },
+      include: { user: { select: { id: true, phone: true, displayName: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  async approveRole(actor: AuthenticatedUser, roleId: string) {
+    const role = await this.prisma.userRole.findUnique({ where: { id: roleId } });
+    if (!role) throw new NotFoundException("Role request not found");
+    if (role.role === RoleType.CUSTOMER || role.role === RoleType.ADMIN) {
+      throw new BadRequestException("Only kitchen and rider roles require approval");
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const approved = await tx.userRole.update({
+        where: { id: roleId },
+        data: { status: RoleStatus.ACTIVE, verifiedAt: new Date() },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: "APPROVE_ROLE",
+          entityType: "USER_ROLE",
+          entityId: roleId,
+          metadata: { role: role.role, userId: role.userId },
+        },
+      });
+      return approved;
+    });
+    return updated;
+  }
+
+  async rejectRole(actor: AuthenticatedUser, roleId: string) {
+    const role = await this.prisma.userRole.findUnique({ where: { id: roleId } });
+    if (!role) throw new NotFoundException("Role request not found");
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const rejected = await tx.userRole.update({
+        where: { id: roleId },
+        data: { status: RoleStatus.REJECTED },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: "REJECT_ROLE",
+          entityType: "USER_ROLE",
+          entityId: roleId,
+          metadata: { role: role.role, userId: role.userId },
+        },
+      });
+      return rejected;
+    });
+    return updated;
+  }
+}

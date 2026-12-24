@@ -16,6 +16,19 @@ async function main(): Promise<void> {
     },
   });
 
+  await prisma.user.upsert({
+    where: { phone: "+919999999000" },
+    update: {},
+    create: {
+      phone: "+919999999000",
+      phoneVerified: true,
+      displayName: "Fake SEVORA Admin",
+      roles: {
+        create: { role: RoleType.ADMIN, status: RoleStatus.ACTIVE },
+      },
+    },
+  });
+
   await prisma.kitchen.create({
     data: {
       ownerId: customer.id,

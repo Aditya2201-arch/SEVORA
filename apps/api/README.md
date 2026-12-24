@@ -10,3 +10,18 @@
 6. Run `pnpm --filter @sevora/api dev`.
 
 Health check: `GET http://localhost:3001/api/health`
+
+## Authentication endpoints
+
+- `POST /api/auth/otp/request`
+- `POST /api/auth/otp/verify`
+- `POST /api/auth/refresh`
+- `GET /api/roles/me`
+- `POST /api/roles/initial`
+- `POST /api/roles/add`
+- `POST /api/roles/switch`
+- `GET /api/roles/admin/requests`
+- `PATCH /api/roles/admin/:roleId/approve`
+- `PATCH /api/roles/admin/:roleId/reject`
+
+In test/development mode, OTP request returns `testOtp: "123456"`. It is never returned in production.

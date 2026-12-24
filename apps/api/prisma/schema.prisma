@@ -62,6 +62,35 @@ model User {
   orders         Order[]     @relation("CustomerOrders")
   notifications  Notification[]
   auditLogs      AuditLog[]
+  otpChallenges  OtpChallenge[]
+  refreshSessions RefreshSession[]
+}
+
+model OtpChallenge {
+  id          String    @id @default(cuid())
+  phone       String
+  codeHash    String
+  expiresAt   DateTime
+  attemptCount Int      @default(0)
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id])
+
+  @@index([phone, createdAt])
+  @@index([phone, consumedAt])
+}
+
+model RefreshSession {
+  id          String   @id @default(cuid())
+  userId      String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, revokedAt])
 }
 
 model UserRole {
