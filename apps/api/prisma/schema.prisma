@@ -87,12 +87,14 @@ model RefreshSession {
   id          String   @id @default(cuid())
   userId      String
   tokenHash   String   @unique
+  activeRole  RoleType @default(CUSTOMER)
   expiresAt   DateTime
   revokedAt   DateTime?
   createdAt   DateTime @default(now())
   user        User     @relation(fields: [userId], references: [id])
 
   @@index([userId, revokedAt])
+  @@index([userId, activeRole, revokedAt, expiresAt])
 }
 
 model UserRole {

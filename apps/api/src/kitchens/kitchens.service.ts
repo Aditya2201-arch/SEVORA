@@ -53,10 +53,8 @@ export class KitchensService {
     const existing = await this.prisma.kitchen.findFirst({ where: { ownerId: userId } });
     const data = {
       name: dto.name,
-      address: dto.address,
+      address: dto.address.trim(),
       fssaiNumber: dto.fssaiNumber,
-      latitude: dto.latitude,
-      longitude: dto.longitude,
       operatingHours: dto.operatingHours as object | undefined,
     };
     if (existing) {
@@ -76,7 +74,7 @@ export class KitchensService {
     const kitchen = await this.getOwnedKitchen(userId);
     return this.prisma.kitchen.update({
       where: { id: kitchen.id },
-      data: { latitude: dto.latitude, longitude: dto.longitude },
+      data: { address: dto.address.trim() },
     });
   }
 

@@ -1,12 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+import { getApiBaseUrl } from "./api-url";
 
 function readableApiError(cause: unknown, fallback: string): string {
   if (cause instanceof TypeError && cause.message.toLowerCase().includes("fetch")) {
-    return `Cannot reach the SEVORA API at ${api}. Start the API and check NEXT_PUBLIC_API_URL and CORS.`;
+    return `Cannot reach the SEVORA API at ${getApiBaseUrl()}. Start the API and check NEXT_PUBLIC_API_URL and CORS.`;
   }
   return cause instanceof Error ? cause.message : fallback;
 }
@@ -57,6 +56,20 @@ function clearStoredTokens() {
   window.sessionStorage.removeItem("sevora.refreshToken");
 }
 
+function hasSessionId(accessToken: string): boolean {
+  const encodedPayload = accessToken.split(".")[1];
+  if (!encodedPayload) return false;
+  try {
+    const base64 = encodedPayload.replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))) as {
+      sid?: unknown;
+    };
+    return typeof payload.sid === "string";
+  } catch {
+    return false;
+  }
+}
+
 async function refreshAccessToken(): Promise<string> {
   const refreshToken = window.sessionStorage.getItem("sevora.refreshToken");
   if (!refreshToken) {
@@ -66,7 +79,7 @@ async function refreshAccessToken(): Promise<string> {
   if (refreshRequest) return refreshRequest;
 
   refreshRequest = (async () => {
-    const response = await fetch(`${api}/auth/refresh`, {
+    const response = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken }),
@@ -94,7 +107,7 @@ async function refreshAccessToken(): Promise<string> {
 }
 
 async function requestApi<T>(path: string, token: string, init?: RequestInit): Promise<T> {
-  const send = (accessToken: string) => fetch(`${api}${path}`, {
+  const send = (accessToken: string) => fetch(`${getApiBaseUrl()}${path}`, {
     ...init,
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -158,7 +171,7 @@ export default function BackofficePage() {
     setError("");
     setNotice("");
     try {
-      await loadWorkspace(token, workspaceRole);
+      await activateWorkspace(token);
       setNotice("Dashboard data refreshed.");
     } catch (cause) {
       setError(readableApiError(cause, "Could not refresh dashboard data."));
@@ -199,7 +212,17 @@ export default function BackofficePage() {
     const storedRefreshToken = window.sessionStorage.getItem("sevora.refreshToken");
     if (!storedToken && !storedRefreshToken) return;
     setBusy(true);
-    void (storedToken ? Promise.resolve(storedToken) : refreshAccessToken())
+    let sessionToken: Promise<string>;
+    if (storedToken && hasSessionId(storedToken)) {
+      sessionToken = Promise.resolve(storedToken);
+    } else if (storedRefreshToken) {
+      sessionToken = refreshAccessToken();
+    } else if (storedToken) {
+      sessionToken = Promise.resolve(storedToken);
+    } else {
+      return;
+    }
+    void sessionToken
       .then(activateWorkspace)
       .catch((cause: unknown) => {
         setError(readableApiError(cause, "Could not verify company access."));
@@ -212,7 +235,7 @@ export default function BackofficePage() {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${api}/auth/otp/request`, {
+      const response = await fetch(`${getApiBaseUrl()}/auth/otp/request`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone }),
@@ -233,7 +256,7 @@ export default function BackofficePage() {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${api}/auth/otp/verify`, {
+      const response = await fetch(`${getApiBaseUrl()}/auth/otp/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone, otp }),

@@ -1,13 +1,27 @@
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+import { getApiBaseUrl } from "./api-url";
 
 let refreshRequest: Promise<string> | null = null;
+
+function hasSessionId(accessToken: string): boolean {
+  const encodedPayload = accessToken.split(".")[1];
+  if (!encodedPayload) return false;
+  try {
+    const base64 = encodedPayload.replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))) as {
+      sid?: unknown;
+    };
+    return typeof payload.sid === "string";
+  } catch {
+    return false;
+  }
+}
 
 function clearStoredTokens() {
   window.sessionStorage.removeItem("sevora.accessToken");
   window.sessionStorage.removeItem("sevora.refreshToken");
 }
 
-async function refreshAccessToken(): Promise<string> {
+export async function refreshAccessToken(): Promise<string> {
   const refreshToken = window.sessionStorage.getItem("sevora.refreshToken");
   if (!refreshToken) {
     clearStoredTokens();
@@ -16,7 +30,7 @@ async function refreshAccessToken(): Promise<string> {
   if (refreshRequest) return refreshRequest;
 
   refreshRequest = (async () => {
-    const response = await fetch(`${api}/auth/refresh`, {
+    const response = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken }),
@@ -43,6 +57,14 @@ async function refreshAccessToken(): Promise<string> {
   return refreshRequest;
 }
 
+export async function prepareSession(): Promise<string> {
+  const accessToken = window.sessionStorage.getItem("sevora.accessToken");
+  if (accessToken && hasSessionId(accessToken)) return accessToken;
+  if (window.sessionStorage.getItem("sevora.refreshToken")) return refreshAccessToken();
+  if (accessToken) return accessToken;
+  throw new Error("Your session expired. Sign in again.");
+}
+
 export async function authenticatedFetch(path: string, init: RequestInit = {}): Promise<Response> {
   let accessToken = window.sessionStorage.getItem("sevora.accessToken");
   if (!accessToken) accessToken = await refreshAccessToken();
@@ -50,7 +72,7 @@ export async function authenticatedFetch(path: string, init: RequestInit = {}): 
   const send = (token: string) => {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${token}`);
-    return fetch(`${api}${path}`, { ...init, headers });
+    return fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
   };
 
   let response = await send(accessToken);

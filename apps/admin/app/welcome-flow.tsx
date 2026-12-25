@@ -1,12 +1,11 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+import { getApiBaseUrl } from "./api-url";
 
 function readableApiError(cause: unknown, fallback: string): string {
   if (cause instanceof TypeError && cause.message.toLowerCase().includes("fetch")) {
-    return `Cannot reach the SEVORA API at ${api}. Start the API and check NEXT_PUBLIC_API_URL and CORS.`;
+    return `Cannot reach the SEVORA API at ${getApiBaseUrl()}. Start the API and check NEXT_PUBLIC_API_URL and CORS.`;
   }
   return cause instanceof Error ? cause.message : fallback;
 }
@@ -46,7 +45,7 @@ export function WelcomeFlow({
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${api}/auth/otp/request`, {
+      const response = await fetch(`${getApiBaseUrl()}/auth/otp/request`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone }),
@@ -67,7 +66,7 @@ export function WelcomeFlow({
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${api}/auth/otp/verify`, {
+      const response = await fetch(`${getApiBaseUrl()}/auth/otp/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone, otp }),
@@ -112,7 +111,7 @@ export function WelcomeFlow({
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${api}/roles/initial`, {
+      const response = await fetch(`${getApiBaseUrl()}/roles/initial`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${tokens.accessToken}`,
@@ -139,7 +138,7 @@ export function WelcomeFlow({
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${api}/roles/profile`, {
+      const response = await fetch(`${getApiBaseUrl()}/roles/profile`, {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${tokens.accessToken}`,
@@ -158,7 +157,7 @@ export function WelcomeFlow({
   }
 
   async function loadProfile(accessToken: string): Promise<SessionProfile> {
-    const response = await fetch(`${api}/roles/me`, {
+    const response = await fetch(`${getApiBaseUrl()}/roles/me`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     const profile = (await response.json()) as SessionProfile & { message?: string };

@@ -14,7 +14,7 @@ export class RolesController {
 
   @Get("me")
   me(@AuthUser() user: AuthenticatedUser) {
-    return this.roles.me(user.sub);
+    return this.roles.me(user.sub, user.sid);
   }
 
   @Patch("profile")
@@ -37,7 +37,7 @@ export class RolesController {
 
   @Post("switch")
   switchRole(@AuthUser() user: AuthenticatedUser, @Body() dto: SwitchRoleDto) {
-    return this.roles.switchRole(user.sub, dto.role);
+    return this.roles.switchRole(user.sub, dto.role, user.sid, user.activeRole);
   }
 
   @Get("admin/requests")

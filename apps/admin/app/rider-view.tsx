@@ -1,8 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+import { getApiBaseUrl } from "./api-url";
 
 interface RiderLocation {
   latitude: number | string;
@@ -59,7 +58,7 @@ function getToken(): string | null {
 async function requestApi<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const token = getToken();
   if (!token) throw new Error("Sign in to use Rider mode.");
-  const response = await fetch(`${api}${path}`, {
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,

@@ -13,8 +13,8 @@ describe("OrdersService.placeOrder pricing and stock", () => {
     portionsLeft: 5,
     active: true,
   };
-  const address = { id: "address-1", latitude: 30, longitude: 78 };
-  const kitchen = { id: "kitchen-1", latitude: 30, longitude: 78 };
+  const address = { id: "address-1" };
+  const kitchen = { id: "kitchen-1" };
 
   function createService(portionsLeft = dish.portionsLeft) {
     const tx = {

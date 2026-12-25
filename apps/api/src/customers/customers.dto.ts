@@ -1,4 +1,5 @@
-import { IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
+import { Transform } from "class-transformer";
+import { IsOptional, IsString, MaxLength, MinLength } from "class-validator";
 
 export class CreateAddressDto {
   @IsOptional()
@@ -6,6 +7,8 @@ export class CreateAddressDto {
   label?: string;
 
   @IsString()
+  @MinLength(1)
+  @MaxLength(300)
   line1!: string;
 
   @IsOptional()
@@ -16,18 +19,8 @@ export class CreateAddressDto {
   @IsString()
   state?: string;
 
+  @IsOptional()
+  @Transform(({ value }) => typeof value === "number" ? String(value) : value)
   @IsString()
-  postalCode!: string;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(-90)
-  @Max(90)
-  latitude?: number;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(-180)
-  @Max(180)
-  longitude?: number;
+  postalCode?: string;
 }

@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { RoleStatus, RoleType } from "@prisma/client";
@@ -16,17 +17,29 @@ export class RolesService {
     private readonly jwt: JwtService,
   ) {}
 
-  async me(userId: string) {
+  async me(userId: string, sessionId?: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: { roles: true },
     });
     if (!user) throw new NotFoundException("User not found");
+    const session = sessionId
+      ? await this.prisma.refreshSession.findFirst({
+        where: {
+          id: sessionId,
+          userId,
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        select: { activeRole: true },
+      })
+      : null;
+    if (sessionId && !session) throw new UnauthorizedException("Session expired. Sign in again.");
     return {
       id: user.id,
       phone: user.phone,
       displayName: user.displayName,
-      activeRole: user.activeRole,
+      activeRole: session?.activeRole ?? user.activeRole,
       roles: user.roles.map((role) => ({
         role: role.role,
         status: role.status,
@@ -96,7 +109,12 @@ export class RolesService {
     return this.me(userId);
   }
 
-  async switchRole(userId: string, role: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN" | "STAFF") {
+  async switchRole(
+    userId: string,
+    role: "CUSTOMER" | "KITCHEN" | "RIDER" | "ADMIN" | "STAFF",
+    sessionId?: string,
+    currentSessionRole?: RoleType,
+  ) {
     const roleType = RoleType[role];
     const assignment = await this.prisma.userRole.findUnique({
       where: { userId_role: { userId, role: roleType } },
@@ -105,16 +123,65 @@ export class RolesService {
       throw new ForbiddenException("Role is not active");
     }
     const user = await this.prisma.$transaction(async (tx) => {
-      if (roleType === RoleType.CUSTOMER) {
-        await tx.kitchen.updateMany({
-          where: { ownerId: userId },
-          data: { online: false },
+      const now = new Date();
+      if (sessionId) {
+        const session = await tx.refreshSession.findFirst({
+          where: {
+            id: sessionId,
+            userId,
+            revokedAt: null,
+            expiresAt: { gt: now },
+          },
+          select: { activeRole: true },
         });
+        if (!session) throw new UnauthorizedException("Session expired. Sign in again.");
+        if (session.activeRole !== currentSessionRole) {
+          throw new ForbiddenException("The selected role is no longer active");
+        }
       }
-      if (roleType !== RoleType.RIDER) {
-        await tx.rider.updateMany({
-          where: { userId },
-          data: { online: false },
+
+      if (currentSessionRole === RoleType.KITCHEN && roleType === RoleType.CUSTOMER) {
+        const otherKitchenSessions = sessionId
+          ? await tx.refreshSession.count({
+            where: {
+              userId,
+              id: { not: sessionId },
+              activeRole: RoleType.KITCHEN,
+              revokedAt: null,
+              expiresAt: { gt: now },
+            },
+          })
+          : 0;
+        if (otherKitchenSessions === 0) {
+          await tx.kitchen.updateMany({
+            where: { ownerId: userId },
+            data: { online: false },
+          });
+        }
+      }
+      if (currentSessionRole === RoleType.RIDER && roleType !== RoleType.RIDER) {
+        const otherRiderSessions = sessionId
+          ? await tx.refreshSession.count({
+            where: {
+              userId,
+              id: { not: sessionId },
+              activeRole: RoleType.RIDER,
+              revokedAt: null,
+              expiresAt: { gt: now },
+            },
+          })
+          : 0;
+        if (otherRiderSessions === 0) {
+          await tx.rider.updateMany({
+            where: { userId },
+            data: { online: false },
+          });
+        }
+      }
+      if (sessionId) {
+        await tx.refreshSession.update({
+          where: { id: sessionId },
+          data: { activeRole: roleType },
         });
       }
       return tx.user.update({
@@ -127,6 +194,7 @@ export class RolesService {
       sub: user.id,
       activeRole: roleType,
       roles: user.roles.map((item) => item.role),
+      ...(sessionId ? { sid: sessionId } : {}),
     });
     return { accessToken, activeRole: roleType };
   }

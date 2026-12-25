@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
 import { WelcomeFlow } from "../../welcome-flow";
-
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+import { getApiBaseUrl } from "../../api-url";
 
 interface SessionProfile {
   id: string;
@@ -56,7 +55,7 @@ interface GroupData {
 }
 
 async function requestApi<T>(path: string, token: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${api}${path}`, {
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
     ...init,
     headers: {
       Authorization: `Bearer ${token}`,

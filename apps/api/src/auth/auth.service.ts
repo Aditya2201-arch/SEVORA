@@ -144,18 +144,21 @@ export class AuthService {
 
     const activeRole = user.activeRole;
     const roleTypes = user.roles.map((role) => role.role);
+    const refreshToken = randomBytes(48).toString("base64url");
+    const refreshSession = await this.prisma.refreshSession.create({
+      data: {
+        userId: user.id,
+        tokenHash: this.hashToken(refreshToken),
+        activeRole,
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      },
+      select: { id: true },
+    });
     const accessToken = await this.jwt.signAsync({
       sub: user.id,
       activeRole,
       roles: roleTypes,
-    });
-    const refreshToken = randomBytes(48).toString("base64url");
-    await this.prisma.refreshSession.create({
-      data: {
-        userId: user.id,
-        tokenHash: this.hashToken(refreshToken),
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-      },
+      sid: refreshSession.id,
     });
 
     return {
@@ -179,27 +182,35 @@ export class AuthService {
       throw new UnauthorizedException("Invalid refresh session");
     }
 
-    await this.prisma.refreshSession.update({
-      where: { id: session.id },
-      data: { revokedAt: new Date() },
+    const nextRefreshToken = randomBytes(48).toString("base64url");
+    const now = new Date();
+    const activeRole = await this.prisma.$transaction(async (tx) => {
+      const rotated = await tx.refreshSession.updateMany({
+        where: {
+          id: session.id,
+          tokenHash,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: {
+          tokenHash: this.hashToken(nextRefreshToken),
+          expiresAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+        },
+      });
+      if (rotated.count !== 1) {
+        throw new UnauthorizedException("Invalid refresh session");
+      }
+      const updatedSession = await tx.refreshSession.findUniqueOrThrow({
+        where: { id: session.id },
+        select: { activeRole: true },
+      });
+      return updatedSession.activeRole;
     });
-    const currentUser = await this.prisma.user.findUniqueOrThrow({
-      where: { id: session.userId },
-      select: { activeRole: true },
-    });
-    const activeRole = currentUser.activeRole;
     const accessToken = await this.jwt.signAsync({
       sub: session.user.id,
       activeRole,
       roles: session.user.roles.map((role) => role.role),
-    });
-    const nextRefreshToken = randomBytes(48).toString("base64url");
-    await this.prisma.refreshSession.create({
-      data: {
-        userId: session.user.id,
-        tokenHash: this.hashToken(nextRefreshToken),
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-      },
+      sid: session.id,
     });
     return { accessToken, refreshToken: nextRefreshToken };
   }

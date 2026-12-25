@@ -70,22 +70,7 @@ export class OrdersService {
       if (!dish) throw new BadRequestException("Dish unavailable");
       return subtotal + dish.basePricePaise * item.quantity;
     }, 0);
-    const addressHasLocation = address.latitude !== null && address.longitude !== null;
-    const deliveryPoint = addressHasLocation
-      ? { latitude: Number(address.latitude), longitude: Number(address.longitude) }
-      : dto.deliveryLocation;
-    if (!deliveryPoint) {
-      throw new BadRequestException("A delivery location pin is required to calculate the delivery fee");
-    }
-    if (kitchen.latitude === null || kitchen.longitude === null) {
-      throw new BadRequestException("This kitchen must set its delivery location before accepting radius-priced orders");
-    }
-    const distanceKm = this.pricing.distanceBetweenCoordinatesKm(
-      Number(kitchen.latitude),
-      Number(kitchen.longitude),
-      deliveryPoint.latitude,
-      deliveryPoint.longitude,
-    );
+    const distanceKm = 3;
     const breakdown = this.pricing.calculateDeliveryOrder(foodPaise, distanceKm);
     const idempotencyKey = dto.idempotencyKey ?? randomUUID();
 

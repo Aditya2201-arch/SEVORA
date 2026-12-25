@@ -1,4 +1,10 @@
-import { CanActivate, ExecutionContext, Injectable, ForbiddenException } from "@nestjs/common";
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  ForbiddenException,
+  UnauthorizedException,
+} from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { RoleStatus, RoleType } from "@prisma/client";
 import { ROLES_KEY } from "./roles.decorator";
@@ -19,23 +25,34 @@ export class RolesGuard implements CanActivate {
     if (!requiredRoles?.length) return true;
 
     const request = context.switchToHttp().getRequest<{
-      user: { sub: string; activeRole: RoleType };
+      user: { sub: string; activeRole: RoleType; sid?: string };
     }>();
-    const user = await this.prisma.user.findUnique({
-      where: { id: request.user.sub },
-      select: { activeRole: true },
-    });
-    if (!user || user.activeRole !== request.user.activeRole) {
+    if (!requiredRoles.includes(request.user.activeRole)) {
       throw new ForbiddenException("The selected role is no longer active");
+    }
+    if (request.user.sid) {
+      const session = await this.prisma.refreshSession.findUnique({
+        where: { id: request.user.sid },
+        select: { userId: true, activeRole: true, revokedAt: true, expiresAt: true },
+      });
+      if (
+        !session
+        || session.userId !== request.user.sub
+        || session.revokedAt
+        || session.expiresAt <= new Date()
+      ) {
+        throw new UnauthorizedException("Session expired. Sign in again.");
+      }
+      if (session.activeRole !== request.user.activeRole) {
+        throw new ForbiddenException("The selected role is no longer active");
+      }
     }
 
     const assignment = await this.prisma.userRole.findUnique({
       where: {
         userId_role: {
           userId: request.user.sub,
-          role: requiredRoles.includes(request.user.activeRole)
-            ? request.user.activeRole
-            : requiredRoles[0],
+          role: request.user.activeRole,
         },
       },
     });

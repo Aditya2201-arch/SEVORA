@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { WelcomeFlow } from "./welcome-flow";
-import { authenticatedFetch } from "./api-client";
+import { authenticatedFetch, prepareSession } from "./api-client";
+import { getApiBaseUrl } from "./api-url";
 import { searchDishCatalog, type DishReference } from "./dish-catalog";
 import { RiderView } from "./rider-view";
 
@@ -35,8 +36,6 @@ interface CustomerAddress {
   line1: string;
   city: string;
   postalCode: string;
-  latitude?: number | string | null;
-  longitude?: number | string | null;
 }
 
 interface UserSession {
@@ -69,11 +68,6 @@ interface CatalogDishResponse {
     online?: boolean;
     paused?: boolean;
   };
-}
-
-interface CustomerLocation {
-  latitude: number;
-  longitude: number;
 }
 
 interface CustomerOrder {
@@ -111,58 +105,6 @@ function mapCatalogDish(dish: CatalogDishResponse): DishListing {
   };
 }
 
-function parseManualLocation(latitude: string, longitude: string): CustomerLocation | null {
-  if (!latitude.trim() && !longitude.trim()) return null;
-  const parsedLatitude = Number(latitude);
-  const parsedLongitude = Number(longitude);
-  if (
-    !latitude.trim()
-    || !longitude.trim()
-    || !Number.isFinite(parsedLatitude)
-    || !Number.isFinite(parsedLongitude)
-    || parsedLatitude < -90
-    || parsedLatitude > 90
-    || parsedLongitude < -180
-    || parsedLongitude > 180
-  ) {
-    throw new Error("Enter a valid latitude and longitude for the delivery pin.");
-  }
-  return { latitude: parsedLatitude, longitude: parsedLongitude };
-}
-
-function getCurrentDeviceLocation(): Promise<CustomerLocation> {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error("Location is unavailable in this browser. Enter coordinates manually."));
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (position) => resolve({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-      }),
-      (error) => reject(new Error(error.message || "Could not read the device location. Enter coordinates manually.")),
-      { enableHighAccuracy: true, timeout: 15000 },
-    );
-  });
-}
-
-function addressLocation(address: CustomerAddress | undefined): CustomerLocation | null {
-  if (address?.latitude === null || address?.latitude === undefined
-    || address.longitude === null || address.longitude === undefined) return null;
-  const latitude = Number(address.latitude);
-  const longitude = Number(address.longitude);
-  if (
-    !Number.isFinite(latitude)
-    || !Number.isFinite(longitude)
-    || latitude < -90
-    || latitude > 90
-    || longitude < -180
-    || longitude > 180
-  ) return null;
-  return { latitude, longitude };
-}
-
 async function searchCatalogDishes(query: string, signal: AbortSignal): Promise<DishListing[]> {
   const response = await authenticatedFetch(
     `/catalog/search?q=${encodeURIComponent(query)}`,
@@ -177,6 +119,12 @@ async function searchCatalogDishes(query: string, signal: AbortSignal): Promise<
   }
   if (!Array.isArray(result)) throw new Error("Dish search returned an invalid response.");
   return result.map(mapCatalogDish);
+}
+
+function formatAddress(address: CustomerAddress): string {
+  return [address.label ?? address.line1, address.city, address.postalCode]
+    .filter(Boolean)
+    .join(", ");
 }
 
 export default function Home() {
@@ -197,9 +145,6 @@ export default function Home() {
   const [catalog, setCatalog] = useState<DishListing[]>(sampleDishes);
   const [catalogLoadedForSession, setCatalogLoadedForSession] = useState(false);
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
-  const [customerLocation, setCustomerLocation] = useState<CustomerLocation | null>(null);
-  const [locationMessage, setLocationMessage] = useState("");
-  const locationRequestStarted = useRef(false);
 
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
 
@@ -211,7 +156,8 @@ export default function Home() {
       setBootstrapped(true);
       return;
     }
-    authenticatedFetch("/roles/me")
+    prepareSession()
+      .then(() => authenticatedFetch("/roles/me"))
       .then(async (response) => {
         if (!response.ok) throw new Error("Session verification failed. Sign in again.");
         return (await response.json()) as UserSession;
@@ -237,28 +183,6 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (!bootstrapped || showWelcome || role !== "Customer" || locationRequestStarted.current) return;
-    locationRequestStarted.current = true;
-    if (!navigator.geolocation) {
-      setLocationMessage("Location is unavailable in this browser. You can still enter a delivery address.");
-      return;
-    }
-
-    setLocationMessage("Requesting location to help with delivery details…");
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setCustomerLocation({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        });
-        setLocationMessage("Location found. We’ll include it with new delivery addresses.");
-      },
-      () => setLocationMessage("Location wasn’t available. You can still enter a delivery address."),
-      { enableHighAccuracy: false, maximumAge: 60000, timeout: 12000 },
-    );
-  }, [bootstrapped, role, showWelcome]);
-
-  useEffect(() => {
     if (session?.activeRole !== "KITCHEN") {
       setKitchenName("");
       return;
@@ -266,7 +190,7 @@ export default function Home() {
     setKitchenName("");
     const token = window.sessionStorage.getItem("sevora.accessToken");
     if (!token) return;
-    fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/me`, {
+    fetch(`${getApiBaseUrl()}/kitchens/me`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then(async (response) => {
@@ -299,7 +223,7 @@ export default function Home() {
     setCatalogLoadedForSession(false);
     let active = true;
     let catalogErrorShown = false;
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+    const api = getApiBaseUrl();
     const loadCatalog = async () => {
       const response = await fetch(`${api}/catalog/dishes`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -422,7 +346,7 @@ export default function Home() {
     if (roleType && token && session) {
       try {
         const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/roles/switch`,
+          `${getApiBaseUrl()}/roles/switch`,
           {
             method: "POST",
             headers: {
@@ -454,7 +378,7 @@ export default function Home() {
     if (session && token) {
       try {
         const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/availability`,
+          `${getApiBaseUrl()}/kitchens/availability`,
           {
             method: "PATCH",
             headers: {
@@ -478,7 +402,7 @@ export default function Home() {
     if (session && token) {
       try {
         const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/kitchens/pause`,
+          `${getApiBaseUrl()}/kitchens/pause`,
           {
             method: "PATCH",
             headers: {
@@ -502,7 +426,7 @@ export default function Home() {
     if (session && token) {
       try {
         const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/rider/availability`,
+          `${getApiBaseUrl()}/rider/availability`,
           {
             method: "PATCH",
             headers: {
@@ -635,7 +559,6 @@ export default function Home() {
             addresses={addresses}
             setAddresses={setAddresses}
             session={session}
-            customerLocation={customerLocation}
             notify={notify}
             onClose={() => setCartOpen(false)}
             onSignIn={() => setShowWelcome(true)}
@@ -654,8 +577,6 @@ export default function Home() {
             notify={notify}
             participants={participants}
             setParticipants={setParticipants}
-            customerLocation={customerLocation}
-            locationMessage={locationMessage}
             onSignIn={() => setShowWelcome(true)}
           />
         )}
@@ -719,27 +640,8 @@ function KitchenSetup({
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [fssaiNumber, setFssaiNumber] = useState("");
-  const [latitude, setLatitude] = useState("");
-  const [longitude, setLongitude] = useState("");
-  const [locationBusy, setLocationBusy] = useState(false);
-  const [locationMessage, setLocationMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  async function captureLocation() {
-    setLocationBusy(true);
-    setLocationMessage("");
-    try {
-      const location = await getCurrentDeviceLocation();
-      setLatitude(String(location.latitude));
-      setLongitude(String(location.longitude));
-      setLocationMessage("Kitchen pin captured.");
-    } catch (cause) {
-      setLocationMessage(cause instanceof Error ? cause.message : "Could not read the device location.");
-    } finally {
-      setLocationBusy(false);
-    }
-  }
 
   async function createProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -747,8 +649,6 @@ function KitchenSetup({
     setError("");
     try {
       if (!session) throw new Error("Sign in again before setting up your kitchen.");
-      const location = parseManualLocation(latitude, longitude);
-      if (!location) throw new Error("Capture your kitchen location or enter coordinates manually.");
       const response = await authenticatedFetch(
         "/kitchens/profile",
         {
@@ -760,7 +660,6 @@ function KitchenSetup({
             name,
             address,
             fssaiNumber: fssaiNumber || undefined,
-            ...location,
           }),
         },
       );
@@ -782,16 +681,8 @@ function KitchenSetup({
       <p className="settings-help">Your kitchen starts offline. It will not appear in customer search until you choose to go online.</p>
       <form className="form-grid" onSubmit={(event) => void createProfile(event)}>
         <label>Kitchen name<input required value={name} onChange={(event) => setName(event.target.value)} /></label>
-        <label>Kitchen address<input required value={address} onChange={(event) => setAddress(event.target.value)} /></label>
+        <label>Kitchen address<input required minLength={5} value={address} onChange={(event) => setAddress(event.target.value)} placeholder="House, street, locality, city" /></label>
         <label>FSSAI number (optional)<input value={fssaiNumber} onChange={(event) => setFssaiNumber(event.target.value)} /></label>
-        <div className="location-entry">
-          <button className="secondary" type="button" disabled={locationBusy} onClick={() => void captureLocation()}>
-            {locationBusy ? "Getting location..." : "Use current kitchen location"}
-          </button>
-          <label>Latitude<input required type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => setLatitude(event.target.value)} /></label>
-          <label>Longitude<input required type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => setLongitude(event.target.value)} /></label>
-          {locationMessage && <p className="settings-help" role="status">{locationMessage}</p>}
-        </div>
         {error && <p className="form-error" role="alert">{error}</p>}
         <button className="primary" type="submit" disabled={busy}>{busy ? "Creating profile..." : "Create kitchen profile"}</button>
       </form>
@@ -850,7 +741,7 @@ function SettingsView({
     }
     try {
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/roles/add`,
+        `${getApiBaseUrl()}/roles/add`,
         {
           method: "POST",
           headers: {
@@ -884,7 +775,7 @@ function SettingsView({
     setSavingName(true);
     try {
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api"}/roles/profile`,
+        `${getApiBaseUrl()}/roles/profile`,
         {
           method: "PATCH",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -1016,7 +907,6 @@ function CartCheckout({
   addresses,
   setAddresses,
   session,
-  customerLocation,
   notify,
   onClose,
   onSignIn,
@@ -1026,16 +916,12 @@ function CartCheckout({
   addresses: CustomerAddress[];
   setAddresses: Dispatch<SetStateAction<CustomerAddress[]>>;
   session: UserSession | null;
-  customerLocation: CustomerLocation | null;
   notify: (message: string) => void;
   onClose: () => void;
   onSignIn: () => void;
 }) {
   const [addressId, setAddressId] = useState(addresses[0]?.id ?? "");
   const [line1, setLine1] = useState("");
-  const [postalCode, setPostalCode] = useState("");
-  const [deliveryLatitude, setDeliveryLatitude] = useState("");
-  const [deliveryLongitude, setDeliveryLongitude] = useState("");
   const [addingAddress, setAddingAddress] = useState(addresses.length === 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1097,9 +983,7 @@ function CartCheckout({
   }, [completedOrder?.id, session]);
 
   async function saveAddress(): Promise<string> {
-    const manualLocation = parseManualLocation(deliveryLatitude, deliveryLongitude);
-    const location = manualLocation ?? customerLocation;
-    if (!location) throw new Error("Allow location access or enter the delivery pin coordinates.");
+    if (!line1.trim()) throw new Error("Enter your delivery address.");
     const response = await authenticatedFetch(
       "/customers/addresses",
       {
@@ -1108,10 +992,7 @@ function CartCheckout({
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          line1,
-          postalCode,
-          latitude: location.latitude,
-          longitude: location.longitude,
+          line1: line1.trim(),
         }),
       },
     );
@@ -1131,13 +1012,6 @@ function CartCheckout({
       if (cart.length === 0) throw new Error("Add a meal to your cart first.");
       const selectedAddress = addressId || (addingAddress ? await saveAddress() : "");
       if (!selectedAddress) throw new Error("Select or add a delivery address.");
-      const selectedAddressRecord = addresses.find((address) => address.id === selectedAddress);
-      const deliveryPin = addressLocation(selectedAddressRecord)
-        ?? parseManualLocation(deliveryLatitude, deliveryLongitude)
-        ?? customerLocation;
-      if (!deliveryPin) {
-        throw new Error("This saved address has no delivery pin. Add the address again with GPS or manual coordinates.");
-      }
 
       const orderResponse = await authenticatedFetch(
         "/orders",
@@ -1149,7 +1023,6 @@ function CartCheckout({
           body: JSON.stringify({
             kitchenId: cart[0].dish.kitchenId,
             addressId: selectedAddress,
-            deliveryLocation: deliveryPin,
             items: cart.map((item) => ({
               dishId: item.dish.id,
               quantity: item.quantity,
@@ -1282,31 +1155,18 @@ function CartCheckout({
               <div className="panel-title"><h3>Delivery address</h3><button className="text-button" onClick={() => setAddingAddress(!addingAddress)}>{addingAddress ? "Choose saved" : "Add address"}</button></div>
               {addingAddress ? (
                 <div className="form-grid address-form">
-                  <label>Address<input value={line1} onChange={(event) => setLine1(event.target.value)} placeholder="House, street, locality" /></label>
-                  <label>Postal code<input value={postalCode} onChange={(event) => setPostalCode(event.target.value)} inputMode="numeric" /></label>
-                  {!customerLocation && (
-                    <>
-                      <p className="settings-help">Phone location is unavailable here. Enter the delivery pin to calculate the radius fee.</p>
-                      <label>Latitude<input required type="number" step="any" min="-90" max="90" value={deliveryLatitude} onChange={(event) => setDeliveryLatitude(event.target.value)} /></label>
-                      <label>Longitude<input required type="number" step="any" min="-180" max="180" value={deliveryLongitude} onChange={(event) => setDeliveryLongitude(event.target.value)} /></label>
-                    </>
-                  )}
-                  <p className="settings-help">Delivery area: Srinagar Garhwal, Uttarakhand.</p>
+                  <label className="wide">Address<input required value={line1} onChange={(event) => setLine1(event.target.value)} placeholder="House, street, locality, city" /></label>
+                  <p className="settings-help">Enter your delivery address. Delivery fees currently assume a 3 km trip.</p>
                 </div>
               ) : (
                 <label className="setting-select">Saved address
                   <select value={addressId} onChange={(event) => setAddressId(event.target.value)}>
                     <option value="">Choose an address</option>
                     {addresses.map((address) => (
-                        <option key={address.id} value={address.id}>{address.label ?? address.line1}, {address.city} {address.postalCode}</option>
+                        <option key={address.id} value={address.id}>{formatAddress(address)}</option>
                     ))}
                   </select>
                 </label>
-              )}
-              {!addingAddress && !addressLocation(addresses.find((address) => address.id === addressId)) && (
-                <p className="settings-help">
-                    This saved address has no pin. The current phone location will be used if available; otherwise add the address again with coordinates.
-                </p>
               )}
             </div>
           )}
@@ -1340,8 +1200,6 @@ function CustomerView({
   notify,
   participants,
   setParticipants,
-  customerLocation,
-  locationMessage,
   onSignIn,
 }: {
   orderView: string;
@@ -1356,8 +1214,6 @@ function CustomerView({
   notify: (message: string) => void;
   participants: number;
   setParticipants: (value: number) => void;
-  customerLocation: CustomerLocation | null;
-  locationMessage: string;
   onSignIn: () => void;
 }) {
   const availableDishes = useMemo(
@@ -1376,9 +1232,6 @@ function CustomerView({
   const [selectedAddressId, setSelectedAddressId] = useState(addresses[0]?.id ?? "");
   const [showAddressForm, setShowAddressForm] = useState(addresses.length === 0);
   const [addressLine, setAddressLine] = useState("");
-  const [postalCode, setPostalCode] = useState("");
-  const [deliveryLatitude, setDeliveryLatitude] = useState("");
-  const [deliveryLongitude, setDeliveryLongitude] = useState("");
   const [scheduleDate, setScheduleDate] = useState(
     () => new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );
@@ -1584,26 +1437,17 @@ function CustomerView({
   }
 
   async function saveDeliveryAddress(): Promise<string> {
-    if (!addressLine.trim() || !postalCode.trim()) throw new Error("Enter an address and postal code.");
-    const location = parseManualLocation(deliveryLatitude, deliveryLongitude) ?? customerLocation;
-    if (!location) throw new Error("Allow location access or enter the delivery pin coordinates.");
+    if (!addressLine.trim()) throw new Error("Enter your delivery address.");
     const result = await postApi("/customers/addresses", {
       line1: addressLine.trim(),
-      postalCode: postalCode.trim(),
-      city: "Srinagar Garhwal",
-      state: "Uttarakhand",
-      latitude: location.latitude,
-      longitude: location.longitude,
     });
     if (typeof result.id !== "string") throw new Error("Address was saved without an ID.");
     const address: CustomerAddress = {
       id: result.id,
       label: typeof result.label === "string" ? result.label : null,
       line1: typeof result.line1 === "string" ? result.line1 : addressLine.trim(),
-      city: typeof result.city === "string" ? result.city : "Srinagar Garhwal",
-      postalCode: typeof result.postalCode === "string" ? result.postalCode : postalCode.trim(),
-      latitude: typeof result.latitude === "number" || typeof result.latitude === "string" ? result.latitude : null,
-      longitude: typeof result.longitude === "number" || typeof result.longitude === "string" ? result.longitude : null,
+      city: typeof result.city === "string" ? result.city : "",
+      postalCode: typeof result.postalCode === "string" ? result.postalCode : "",
     };
     setAddresses((current) => [...current, address]);
     setSelectedAddressId(address.id);
@@ -1718,7 +1562,6 @@ function CustomerView({
 
   return (
     <>
-      {locationMessage && <p className="location-note" role="status">{locationMessage}</p>}
       <nav className="section-tabs" aria-label="Order options">
         {[
           ["available", "Order What's Available", "Browse meals ready to order", "01"],
@@ -1906,15 +1749,8 @@ function CustomerView({
                   .catch((error: unknown) => setFeedback(error instanceof Error ? error.message : "Could not save address."))
                   .finally(() => setBusy(false));
               }}>
-                <label>Address<input required value={addressLine} onChange={(event) => setAddressLine(event.target.value)} placeholder="House, street, locality" /></label>
-                <label>Postal code<input required value={postalCode} onChange={(event) => setPostalCode(event.target.value)} inputMode="numeric" /></label>
-                {!customerLocation && (
-                  <>
-                    <p className="settings-help">Phone location is unavailable. Enter the delivery pin so distance fees can be calculated.</p>
-                    <label>Latitude<input required type="number" step="any" min="-90" max="90" value={deliveryLatitude} onChange={(event) => setDeliveryLatitude(event.target.value)} /></label>
-                    <label>Longitude<input required type="number" step="any" min="-180" max="180" value={deliveryLongitude} onChange={(event) => setDeliveryLongitude(event.target.value)} /></label>
-                  </>
-                )}
+                <label className="wide">Address<input required value={addressLine} onChange={(event) => setAddressLine(event.target.value)} placeholder="House, street, locality, city" /></label>
+                <p className="settings-help">Delivery fees currently assume a 3 km trip.</p>
                 <button className="secondary" type="submit" disabled={busy}>Save address</button>
               </form>
             ) : (
@@ -1922,7 +1758,7 @@ function CustomerView({
                 <select value={selectedAddressId} onChange={(event) => setSelectedAddressId(event.target.value)}>
                   <option value="">Choose an address</option>
                   {addresses.map((address) => (
-                    <option key={address.id} value={address.id}>{address.label ?? address.line1}, {address.city} {address.postalCode}</option>
+                    <option key={address.id} value={address.id}>{formatAddress(address)}</option>
                   ))}
                 </select>
               </label>
@@ -2169,15 +2005,14 @@ function KitchenView({
   const [prepMinutes, setPrepMinutes] = useState("45");
   const [preparationMode, setPreparationMode] = useState<"READY_NOW" | "MADE_TO_ORDER">("MADE_TO_ORDER");
   const [busy, setBusy] = useState(false);
-  const [kitchenLatitude, setKitchenLatitude] = useState("");
-  const [kitchenLongitude, setKitchenLongitude] = useState("");
+  const [kitchenAddress, setKitchenAddress] = useState("");
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationMessage, setLocationMessage] = useState("");
   const [soundEnabled, setSoundEnabled] = useState(false);
   const previousOrderStatuses = useRef<Map<string, string> | null>(null);
   const soundEnabledRef = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
-  const savedKitchenLocation = useRef<string | null>(null);
+  const savedKitchenAddress = useRef<string | null>(null);
 
   async function loadKitchenData() {
     if (!session) {
@@ -2205,19 +2040,16 @@ function KitchenView({
     const [profile, nextOrders, earnings] = await Promise.all([
       profileResponse.json() as Promise<{
         name: string;
+        address: string;
         dishes: MenuDish[];
-        latitude: number | string | null;
-        longitude: number | string | null;
       }>,
       ordersResponse.json() as Promise<KitchenOrder[]>,
       earningsResponse.json() as Promise<{ todayPaise: number; weekPaise: number }>,
     ]);
     const previousStatuses = previousOrderStatuses.current;
-    const savedLocationKey = `${profile.latitude ?? ""},${profile.longitude ?? ""}`;
-    if (savedKitchenLocation.current !== savedLocationKey) {
-      savedKitchenLocation.current = savedLocationKey;
-      setKitchenLatitude(profile.latitude === null ? "" : String(profile.latitude));
-      setKitchenLongitude(profile.longitude === null ? "" : String(profile.longitude));
+    if (savedKitchenAddress.current !== profile.address) {
+      savedKitchenAddress.current = profile.address;
+      setKitchenAddress(profile.address);
     }
     if (previousStatuses && nextOrders.some(
       (order) => order.status === "PAYMENT_CONFIRMED" && previousStatuses.get(order.id) !== "PAYMENT_CONFIRMED",
@@ -2304,36 +2136,22 @@ function KitchenView({
     }
   }
 
-  async function captureKitchenLocation() {
-    setLocationBusy(true);
-    setLocationMessage("");
-    try {
-      const location = await getCurrentDeviceLocation();
-      setKitchenLatitude(String(location.latitude));
-      setKitchenLongitude(String(location.longitude));
-      setLocationMessage("Kitchen pin captured. Save it to use distance-based delivery fees.");
-    } catch (error) {
-      setLocationMessage(error instanceof Error ? error.message : "Could not read the device location.");
-    } finally {
-      setLocationBusy(false);
-    }
-  }
-
   async function saveKitchenLocation() {
     setLocationBusy(true);
     setLocationMessage("");
     try {
-      const location = parseManualLocation(kitchenLatitude, kitchenLongitude);
-      if (!location) throw new Error("Capture the kitchen location or enter coordinates manually.");
-      savedKitchenLocation.current = `${location.latitude},${location.longitude}`;
+      const address = kitchenAddress.trim();
+      if (address.length < 5) throw new Error("Enter a complete kitchen address.");
       const response = await authenticatedFetch("/kitchens/location", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(location),
+        body: JSON.stringify({ address }),
       });
       const result = await response.json() as { message?: string };
       if (!response.ok) throw new Error(result.message ?? "Could not save kitchen location.");
-      setLocationMessage("Kitchen delivery pin saved.");
+      savedKitchenAddress.current = address;
+      setKitchenAddress(address);
+      setLocationMessage("Kitchen address saved.");
     } catch (error) {
       setLocationMessage(error instanceof Error ? error.message : "Could not save kitchen location.");
     } finally {
@@ -2475,19 +2293,15 @@ function KitchenView({
         <section className="panel kitchen-location-panel">
           <div className="panel-title">
             <h2>Kitchen delivery location</h2>
-            <span className={kitchenLatitude && kitchenLongitude ? "status green" : "status amber"}>
-              {kitchenLatitude && kitchenLongitude ? "Pin saved" : "Pin required"}
+            <span className={kitchenAddress.trim().length >= 5 ? "status green" : "status amber"}>
+              {kitchenAddress.trim().length >= 5 ? "Address saved" : "Address required"}
             </span>
           </div>
-          <p className="settings-help">This pin is used to calculate delivery distance and fees. Use GPS or enter coordinates manually.</p>
+          <p className="settings-help">Keep your address up to date. Delivery distance is currently assumed to be 3 km.</p>
           <div className="location-entry">
-            <button className="secondary" type="button" disabled={locationBusy} onClick={() => void captureKitchenLocation()}>
-              {locationBusy ? "Getting location..." : "Use current kitchen location"}
-            </button>
-            <label>Latitude<input type="number" step="any" min="-90" max="90" value={kitchenLatitude} onChange={(event) => setKitchenLatitude(event.target.value)} /></label>
-            <label>Longitude<input type="number" step="any" min="-180" max="180" value={kitchenLongitude} onChange={(event) => setKitchenLongitude(event.target.value)} /></label>
+            <label className="wide">Kitchen address<input required minLength={5} value={kitchenAddress} onChange={(event) => setKitchenAddress(event.target.value)} /></label>
             <button className="primary" type="button" disabled={locationBusy} onClick={() => void saveKitchenLocation()}>
-              {locationBusy ? "Saving..." : "Save location"}
+              {locationBusy ? "Saving..." : "Save address"}
             </button>
           </div>
           {locationMessage && <p className="settings-help" role="status">{locationMessage}</p>}

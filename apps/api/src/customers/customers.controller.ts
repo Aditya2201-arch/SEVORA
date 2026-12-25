@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
 import { RoleType } from "@prisma/client";
 import { AuthUser, AuthenticatedUser } from "../auth/auth.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -29,16 +29,16 @@ export class CustomersController {
     @AuthUser() user: AuthenticatedUser,
     @Body() dto: CreateAddressDto,
   ) {
+    const line1 = dto.line1.trim();
+    if (!line1) throw new BadRequestException("Enter your delivery address.");
     return this.prisma.address.create({
       data: {
         userId: user.sub,
         label: dto.label,
-        line1: dto.line1,
-        city: dto.city ?? "Srinagar Garhwal",
-        state: dto.state ?? "Uttarakhand",
-        postalCode: dto.postalCode,
-        latitude: dto.latitude,
-        longitude: dto.longitude,
+        line1,
+        city: dto.city?.trim() || "",
+        state: dto.state?.trim() || "",
+        postalCode: dto.postalCode?.trim() || "",
       },
     });
   }
