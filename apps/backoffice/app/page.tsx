@@ -50,15 +50,69 @@ interface Overview {
   }>;
 }
 
+let refreshRequest: Promise<string> | null = null;
+
+function clearStoredTokens() {
+  window.sessionStorage.removeItem("sevora.accessToken");
+  window.sessionStorage.removeItem("sevora.refreshToken");
+}
+
+async function refreshAccessToken(): Promise<string> {
+  const refreshToken = window.sessionStorage.getItem("sevora.refreshToken");
+  if (!refreshToken) {
+    clearStoredTokens();
+    throw new Error("Your session expired. Sign in again.");
+  }
+  if (refreshRequest) return refreshRequest;
+
+  refreshRequest = (async () => {
+    const response = await fetch(`${api}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken }),
+    });
+    const result = await response.json() as {
+      accessToken?: string;
+      refreshToken?: string;
+      message?: string;
+    };
+    if (!response.ok) {
+      if (response.status === 401) clearStoredTokens();
+      throw new Error(result.message ?? "Could not renew your session.");
+    }
+    if (!result.accessToken || !result.refreshToken) {
+      throw new Error("The session refresh returned an invalid response.");
+    }
+    window.sessionStorage.setItem("sevora.accessToken", result.accessToken);
+    window.sessionStorage.setItem("sevora.refreshToken", result.refreshToken);
+    return result.accessToken;
+  })().finally(() => {
+    refreshRequest = null;
+  });
+
+  return refreshRequest;
+}
+
 async function requestApi<T>(path: string, token: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${api}${path}`, {
+  const send = (accessToken: string) => fetch(`${api}${path}`, {
     ...init,
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${accessToken}`,
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...init?.headers,
     },
   });
+  let accessToken = window.sessionStorage.getItem("sevora.accessToken") ?? token;
+  let response = await send(accessToken);
+  if (response.status === 401) {
+    accessToken = await refreshAccessToken();
+    response = await send(accessToken);
+    if (response.status === 401) {
+      clearStoredTokens();
+      throw new Error("Your session expired. Sign in again.");
+    }
+  }
+
   const result = await response.json() as T & { message?: string };
   if (!response.ok) {
     throw new Error(typeof result.message === "string" ? result.message : "The request could not be completed.");
@@ -142,11 +196,12 @@ export default function BackofficePage() {
 
   useEffect(() => {
     const storedToken = window.sessionStorage.getItem("sevora.accessToken");
-    if (!storedToken) return;
+    const storedRefreshToken = window.sessionStorage.getItem("sevora.refreshToken");
+    if (!storedToken && !storedRefreshToken) return;
     setBusy(true);
-    void activateWorkspace(storedToken)
+    void (storedToken ? Promise.resolve(storedToken) : refreshAccessToken())
+      .then(activateWorkspace)
       .catch((cause: unknown) => {
-        window.sessionStorage.removeItem("sevora.accessToken");
         setError(readableApiError(cause, "Could not verify company access."));
       })
       .finally(() => setBusy(false));
