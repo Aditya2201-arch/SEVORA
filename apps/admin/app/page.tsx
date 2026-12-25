@@ -356,22 +356,16 @@ export default function Home() {
       Rider: "RIDER",
     };
     const roleType = roleTypes[nextRole];
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (roleType && token && session) {
+    if (roleType && session) {
       try {
-        const response = await fetch(
-          `${getApiBaseUrl()}/roles/switch`,
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ role: roleType }),
-          },
-        );
-        if (!response.ok) throw new Error("That role is not currently available.");
-        const result = (await response.json()) as { accessToken: string };
+        const response = await authenticatedFetch("/roles/switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: roleType }),
+        });
+        const result = (await response.json()) as { accessToken?: string; message?: string };
+        if (!response.ok) throw new Error(result.message ?? "Could not switch to that role.");
+        if (!result.accessToken) throw new Error("Role switch did not return an access token.");
         window.sessionStorage.setItem("sevora.accessToken", result.accessToken);
         setSession({ ...session, activeRole: roleType as UserSession["activeRole"] });
       } catch (error) {
@@ -388,21 +382,15 @@ export default function Home() {
   }
 
   async function updateKitchenOnline(online: boolean) {
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (session && token) {
+    if (session) {
       try {
-        const response = await fetch(
-          `${getApiBaseUrl()}/kitchens/availability`,
-          {
-            method: "PATCH",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ online }),
-          },
-        );
-        if (!response.ok) throw new Error("Could not update kitchen availability.");
+        const response = await authenticatedFetch("/kitchens/availability", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ online }),
+        });
+        const result = (await response.json()) as { message?: string };
+        if (!response.ok) throw new Error(result.message ?? "Could not update kitchen availability.");
       } catch (error) {
         notify(error instanceof Error ? error.message : "Could not update kitchen status.");
         return;
@@ -412,21 +400,15 @@ export default function Home() {
   }
 
   async function updateKitchenPause(pausedState: boolean) {
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (session && token) {
+    if (session) {
       try {
-        const response = await fetch(
-          `${getApiBaseUrl()}/kitchens/pause`,
-          {
-            method: "PATCH",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ paused: pausedState }),
-          },
-        );
-        if (!response.ok) throw new Error("Could not update kitchen pause status.");
+        const response = await authenticatedFetch("/kitchens/pause", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paused: pausedState }),
+        });
+        const result = (await response.json()) as { message?: string };
+        if (!response.ok) throw new Error(result.message ?? "Could not update kitchen pause status.");
       } catch (error) {
         notify(error instanceof Error ? error.message : "Could not update kitchen pause.");
         return;
@@ -436,21 +418,15 @@ export default function Home() {
   }
 
   async function updateRiderOnline(online: boolean): Promise<boolean> {
-    const token = window.sessionStorage.getItem("sevora.accessToken");
-    if (session && token) {
+    if (session) {
       try {
-        const response = await fetch(
-          `${getApiBaseUrl()}/rider/availability`,
-          {
-            method: "PATCH",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ online }),
-          },
-        );
-        if (!response.ok) throw new Error("Could not update rider availability.");
+        const response = await authenticatedFetch("/rider/availability", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ online }),
+        });
+        const result = (await response.json()) as { message?: string };
+        if (!response.ok) throw new Error(result.message ?? "Could not update rider availability.");
       } catch (error) {
         notify(error instanceof Error ? error.message : "Could not update rider status.");
         return false;
