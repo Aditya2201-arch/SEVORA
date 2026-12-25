@@ -20,6 +20,7 @@ interface RiderJob {
   status: string;
   deliveryStatus?: string;
   totalPaise: number;
+  deliveryPaise: number;
   kitchen: {
     name: string;
     address: string;
@@ -101,6 +102,7 @@ export function RiderView({
   const [manualLatitude, setManualLatitude] = useState("");
   const [manualLongitude, setManualLongitude] = useState("");
   const [currentPosition, setCurrentPosition] = useState<{ latitude: number; longitude: number; accuracyM: number | null } | null>(null);
+  const [completedEarnings, setCompletedEarnings] = useState<number | null>(null);
 
   useEffect(() => {
     if (!session || session.activeRole !== "RIDER") {
@@ -208,14 +210,21 @@ export function RiderView({
     }
   }
 
-  async function completeDelivery(orderId: string, otp: string) {
+  async function completeDelivery(orderId: string, otp: string): Promise<boolean> {
     setBusyJob(orderId);
     setError("");
     try {
-      await requestApi(`/rider/orders/${orderId}/deliver`, "PATCH", { otp });
+      const completed = await requestApi<{ deliveryPaise: number }>(
+        `/rider/orders/${orderId}/deliver`,
+        "PATCH",
+        { otp },
+      );
+      setCompletedEarnings(completed.deliveryPaise);
       setRefreshKey((current) => current + 1);
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not complete delivery.");
+      return false;
     } finally {
       setBusyJob("");
     }
@@ -287,7 +296,7 @@ export function RiderView({
           <article className="rider-job" key={job.id}>
             <div className="panel-title">
               <div><strong>Order {job.id.slice(0, 8)}</strong><p>{job.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")}</p></div>
-              <strong>Rs {(job.totalPaise / 100).toFixed(2)}</strong>
+              <strong>Expected earnings Rs {(job.deliveryPaise / 100).toFixed(2)}</strong>
             </div>
             <p><strong>Pickup:</strong> {job.kitchen.name} · {job.kitchen.address}</p>
             {mapLink(job.kitchen.latitude, job.kitchen.longitude, job.kitchen.address) && (
@@ -310,10 +319,22 @@ export function RiderView({
             busy={busyJob === job.id}
             onReject={() => void updateJob(job.id, "reject")}
             onPickup={() => void updateJob(job.id, "pickup")}
-            onDeliver={(otp) => void completeDelivery(job.id, otp)}
+            onDeliver={(otp) => completeDelivery(job.id, otp)}
           />
         ))}
       </section>
+      {completedEarnings !== null && (
+        <div className="rider-earnings-backdrop">
+          <section className="rider-earnings-dialog" role="dialog" aria-modal="true" aria-labelledby="delivery-earnings-title">
+            <p className="eyebrow">DELIVERY COMPLETED</p>
+            <h2 id="delivery-earnings-title">Your earnings</h2>
+            <p>The delivery OTP was accepted and cleared.</p>
+            <strong>Rs {(completedEarnings / 100).toFixed(2)}</strong>
+            <span>Delivery charge paid by the customer</span>
+            <button className="primary" type="button" onClick={() => setCompletedEarnings(null)}>Continue</button>
+          </section>
+        </div>
+      )}
     </>
   );
 }
@@ -329,7 +350,7 @@ function RiderDelivery({
   busy: boolean;
   onReject: () => void;
   onPickup: () => void;
-  onDeliver: (otp: string) => void;
+  onDeliver: (otp: string) => Promise<boolean>;
 }) {
   const [otp, setOtp] = useState("");
   const isPickedUp = job.deliveryStatus === "PICKED_UP";
@@ -348,7 +369,7 @@ function RiderDelivery({
     <article className="rider-job">
       <div className="panel-title">
         <div><strong>Order {job.id.slice(0, 8)} · {isPickedUp ? "Picked up" : "Assigned"}</strong><p>{job.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")}</p></div>
-        <strong>Rs {(job.totalPaise / 100).toFixed(2)}</strong>
+        <strong>Delivery earnings Rs {(job.deliveryPaise / 100).toFixed(2)}</strong>
       </div>
       <p><strong>{destinationName}:</strong> {addressText}</p>
       {job.customer && <p><strong>Contact:</strong> {job.customer.displayName ?? "Customer"} · {job.customer.phone}</p>}
@@ -358,9 +379,9 @@ function RiderDelivery({
         {!isPickedUp && <button className="primary" disabled={busy} onClick={onPickup}>Confirm pickup</button>}
       </div>
       {isPickedUp && (
-        <form className="form-grid" onSubmit={(event) => {
+        <form className="form-grid" onSubmit={async (event) => {
           event.preventDefault();
-          onDeliver(otp);
+          if (await onDeliver(otp)) setOtp("");
         }}>
           <label>Customer delivery code<input required inputMode="numeric" pattern="[0-9]{4,6}" value={otp} onChange={(event) => setOtp(event.target.value)} /></label>
           <button className="primary" type="submit" disabled={busy}>{busy ? "Completing..." : "Confirm delivered"}</button>

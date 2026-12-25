@@ -43,11 +43,11 @@ describe("OrdersService.placeOrder pricing and stock", () => {
     expect(tx.order.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         foodPaise: 10000,
-        deliveryPaise: 1500,
-        platformFeePaise: 100,
+        deliveryPaise: 3000,
+        platformFeePaise: 200,
         packagingPaise: 0,
-        processingPaise: 230,
-        totalPaise: 11830,
+        processingPaise: 260,
+        totalPaise: 13460,
       }),
     }));
     expect(tx.dish.updateMany).toHaveBeenCalledWith(expect.objectContaining({

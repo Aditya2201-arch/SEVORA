@@ -30,6 +30,10 @@ interface GroupDish {
   name: string;
   dishType: "SAVOURY" | "SWEET";
   basePricePaise: number;
+  customerPricePaise: number;
+  customerDeliveryPaise: number;
+  customerPlatformFeePaise: number;
+  customerProcessingPaise: number;
   portionsLeft: number;
   prepTimeMinutes: number;
 }
@@ -165,6 +169,29 @@ export default function GroupInvitePage() {
     return rows.filter((row) => row.items.length > 0);
   }, [group, profile?.id]);
 
+  const groupQuote = useMemo(() => {
+    if (!group) return null;
+    const items = [
+      ...group.participants
+        .filter((participant) => participant.userId !== profile?.id)
+        .flatMap((participant) => participant.items),
+      ...Object.entries(quantities)
+        .filter(([, quantity]) => quantity > 0)
+        .map(([dishId, quantity]) => ({ dishId, quantity })),
+    ];
+    return items.reduce((quote, item) => {
+      const dish = group.kitchen.dishes.find((entry) => entry.id === item.dishId);
+      if (!dish) return quote;
+      return {
+        foodPaise: quote.foodPaise + dish.basePricePaise * item.quantity,
+        deliveryPaise: quote.deliveryPaise + dish.customerDeliveryPaise * item.quantity,
+        platformFeePaise: quote.platformFeePaise + dish.customerPlatformFeePaise * item.quantity,
+        processingPaise: quote.processingPaise + dish.customerProcessingPaise * item.quantity,
+        totalPaise: quote.totalPaise + dish.customerPricePaise * item.quantity,
+      };
+    }, { foodPaise: 0, deliveryPaise: 0, platformFeePaise: 0, processingPaise: 0, totalPaise: 0 });
+  }, [group, profile?.id, quantities]);
+
   async function saveItems(): Promise<GroupData> {
     if (!group) throw new Error("The group order is not loaded.");
     const items = Object.entries(quantities)
@@ -288,7 +315,7 @@ export default function GroupInvitePage() {
                 <article className="group-dish-row" key={dish.id}>
                   <div className="group-dish-info">
                     <strong>{dish.name}</strong>
-                    <span>{dish.dishType === "SWEET" ? "Sweet" : "Savory"} · Rs {(dish.basePricePaise / 100).toFixed(2)} · {dish.portionsLeft} available</span>
+                    <span>{dish.dishType === "SWEET" ? "Sweet" : "Savory"} · Rs {(dish.customerPricePaise / 100).toFixed(2)} all-in · {dish.portionsLeft} available</span>
                   </div>
                   <label className="group-quantity">Qty
                     <input
@@ -328,6 +355,16 @@ export default function GroupInvitePage() {
                 </article>
               ))}
               {group.kitchen.dishes.length === 0 && <p>No active dishes are listed for this kitchen yet.</p>}
+              {groupQuote && groupQuote.totalPaise > 0 && (
+                <div className="payment-breakdown" aria-label="Group order price breakdown">
+                  <p className="settings-help">Combined estimate for all saved selections · fees included per serving.</p>
+                  <div><span>Food subtotal</span><strong>Rs {(groupQuote.foodPaise / 100).toFixed(2)}</strong></div>
+                  <div><span>Delivery fee</span><strong>Rs {(groupQuote.deliveryPaise / 100).toFixed(2)}</strong></div>
+                  <div><span>Platform fee</span><strong>Rs {(groupQuote.platformFeePaise / 100).toFixed(2)}</strong></div>
+                  <div><span>Payment fee</span><strong>Rs {(groupQuote.processingPaise / 100).toFixed(2)}</strong></div>
+                  <div className="payment-total"><span>Combined total</span><strong>Rs {(groupQuote.totalPaise / 100).toFixed(2)}</strong></div>
+                </div>
+              )}
               <div className="group-form-actions">
                 <button className="secondary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save my dishes"}</button>
                 {group.isOrganizer && (

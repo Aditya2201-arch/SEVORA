@@ -65,13 +65,13 @@ export class OrdersService {
       }
     }
 
-    const foodPaise = dto.items.reduce((subtotal, item) => {
+    const priceLines = dto.items.map((item) => {
       const dish = dishes.find((candidate) => candidate.id === item.dishId);
       if (!dish) throw new BadRequestException("Dish unavailable");
-      return subtotal + dish.basePricePaise * item.quantity;
-    }, 0);
+      return { foodPaise: dish.basePricePaise, quantity: item.quantity };
+    });
     const distanceKm = 3;
-    const breakdown = this.pricing.calculateDeliveryOrder(foodPaise, distanceKm);
+    const breakdown = this.pricing.calculateDeliveryOrder(priceLines, distanceKm);
     const idempotencyKey = dto.idempotencyKey ?? randomUUID();
 
     return this.prisma.$transaction(async (tx) => {

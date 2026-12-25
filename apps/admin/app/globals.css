@@ -148,6 +148,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 .toggle.on { background: var(--green); }
 .toggle.on span { transform: translateX(22px); }
 .order-details { display: grid; grid-template-columns: 1fr 1fr auto; align-items: center; min-height: 64px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.kitchen-earnings-preview { display: grid; gap: 8px; border-radius: 10px; padding: 12px; background: var(--green-soft); }
+.kitchen-earnings-preview > span, .kitchen-earnings-preview > strong { display: flex; justify-content: space-between; gap: 12px; }
+.kitchen-earnings-preview > strong b { color: var(--green); }
 .action-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .table { display: grid; }
 .table-row { min-height: 58px; display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; align-items: center; border-top: 1px solid var(--line); }
@@ -164,6 +167,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 .delivery-card { min-height: 220px; }
 .rider-job { display: grid; gap: 12px; padding: 18px 0; border-top: 1px solid var(--line); }
 .rider-job p { margin: 0; }
+.rider-earnings-backdrop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(15, 25, 19, .58); padding: 18px; }
+.rider-earnings-dialog { display: grid; justify-items: center; gap: 10px; width: min(100%, 420px); border-radius: 16px; background: white; padding: 28px; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.24); }
+.rider-earnings-dialog h2, .rider-earnings-dialog p { margin: 0; }
+.rider-earnings-dialog > strong { color: var(--green); font: 700 32px Georgia, serif; }
+.rider-earnings-dialog > span { color: var(--muted); font-size: 13px; }
+.rider-earnings-dialog > button { margin-top: 8px; }
 .rider-location { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; border-radius: 10px; background: var(--green-soft); }
 .rider-location span { color: var(--muted); }
 .route { display: grid; grid-template-columns: 1fr 40px 1fr; align-items: center; min-height: 92px; border: 1px dashed #bcc8c0; border-radius: 12px; padding: 12px; }

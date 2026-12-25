@@ -38,6 +38,11 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .metrics article { display: grid; gap: 12px; min-height: 100px; border: 1px solid #e7e9e4; border-radius: 12px; background: white; padding: 16px; }
 .metrics span, .muted { color: #68736d; font-size: 13px; }
 .metrics strong { color: #1f7a4d; font-size: 21px; }
+.metrics-admin { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.metric-action { display: grid; gap: 12px; min-height: 100px; border: 1px solid #e7e9e4; border-radius: 12px; background: white; padding: 16px; text-align: left; }
+.metric-action span { color: #68736d; font-size: 13px; }
+.metric-action strong { color: #1f7a4d; font-size: 21px; }
+.metric-action:hover, .metric-action:focus-visible { border-color: #1f7a4d; outline-color: #1f7a4d; }
 .panel-heading { margin-bottom: 14px; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
@@ -60,6 +65,7 @@ footer { padding: 12px 0; color: #68736d; font-size: 12px; }
   .backoffice-header, .backoffice-user { flex-wrap: wrap; }
   .backoffice-intro { flex-direction: column; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metrics-admin { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-sections { grid-template-columns: 1fr; }
   .staff-form { align-items: stretch; flex-direction: column; }
   .list-row { align-items: flex-start; flex-direction: column; }

@@ -1,5 +1,6 @@
 import { Controller, Get, UseGuards } from "@nestjs/common";
 import { RoleType } from "@prisma/client";
+import { AuthUser, AuthenticatedUser } from "../auth/auth.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { Roles } from "../roles/roles.decorator";
 import { RolesGuard } from "../roles/roles.guard";
@@ -12,7 +13,7 @@ export class BackofficeController {
 
   @Get("overview")
   @Roles(RoleType.ADMIN, RoleType.STAFF)
-  overview() {
-    return this.backoffice.overview();
+  overview(@AuthUser() user: AuthenticatedUser) {
+    return this.backoffice.overview(user.activeRole === RoleType.ADMIN);
   }
 }

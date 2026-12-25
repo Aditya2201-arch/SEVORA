@@ -13,11 +13,16 @@ export interface Breakdown {
   kitchenReceivesPaise: number;
 }
 
+export interface DeliveryPriceLine {
+  foodPaise: number;
+  quantity: number;
+}
+
 @Injectable()
 export class PricingService {
-  calculateDeliveryOrder(foodPaise: number, distanceKm: number): Breakdown {
-    if (!Number.isSafeInteger(foodPaise) || foodPaise <= 0) {
-      throw new BadRequestException("Food subtotal must be a positive amount in paise");
+  calculateDeliveryOrder(items: DeliveryPriceLine[], distanceKm: number): Breakdown {
+    if (items.length === 0) {
+      throw new BadRequestException("Add at least one dish to the order");
     }
     if (!Number.isFinite(distanceKm) || distanceKm < 0) {
       throw new BadRequestException("Delivery distance must be a non-negative number");
@@ -26,12 +31,43 @@ export class PricingService {
       throw new BadRequestException("Delivery is not available beyond 8 km from the kitchen");
     }
 
-    const deliveryPaise = distanceKm <= 3 ? 1500 : distanceKm <= 5 ? 2500 : 4000;
-    const platformFeePaise = 100;
-    const processingPaise = Math.round((foodPaise + deliveryPaise) * 0.02);
+    const deliveryPerServingPaise = distanceKm <= 3 ? 1500 : distanceKm <= 5 ? 2500 : 4000;
+    let foodPaise = 0;
+    let quantity = 0;
+    let processingPaise = 0;
+    for (const item of items) {
+      if (!Number.isSafeInteger(item.foodPaise) || item.foodPaise <= 0) {
+        throw new BadRequestException("Dish price must be a positive amount in paise");
+      }
+      if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) {
+        throw new BadRequestException("Dish quantities must be positive whole numbers");
+      }
+      foodPaise += item.foodPaise * item.quantity;
+      quantity += item.quantity;
+      processingPaise += Math.round((item.foodPaise + deliveryPerServingPaise) * 0.02) * item.quantity;
+      if (
+        !Number.isSafeInteger(foodPaise)
+        || !Number.isSafeInteger(quantity)
+        || !Number.isSafeInteger(processingPaise)
+      ) {
+        throw new BadRequestException("Order total exceeds the supported amount");
+      }
+    }
+
+    const deliveryPaise = deliveryPerServingPaise * quantity;
+    const platformFeePaise = 100 * quantity;
     const commissionPaise = Math.round(foodPaise * 0.1);
+    const totalPaise = foodPaise + deliveryPaise + platformFeePaise + processingPaise;
+    if (
+      !Number.isSafeInteger(deliveryPaise)
+      || !Number.isSafeInteger(platformFeePaise)
+      || !Number.isSafeInteger(commissionPaise)
+      || !Number.isSafeInteger(totalPaise)
+    ) {
+      throw new BadRequestException("Order total exceeds the supported amount");
+    }
     return {
-      totalPaise: foodPaise + deliveryPaise + platformFeePaise + processingPaise,
+      totalPaise,
       foodPaise,
       deliveryPaise,
       platformFeePaise,
@@ -40,6 +76,10 @@ export class PricingService {
       commissionPaise,
       kitchenReceivesPaise: foodPaise - commissionPaise,
     };
+  }
+
+  calculateDishPrice(foodPaise: number, distanceKm: number): Breakdown {
+    return this.calculateDeliveryOrder([{ foodPaise, quantity: 1 }], distanceKm);
   }
 
   distanceBetweenCoordinatesKm(

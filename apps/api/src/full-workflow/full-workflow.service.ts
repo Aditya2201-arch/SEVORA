@@ -8,6 +8,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { OrderStatus, OrderVariant, Prisma, RoleStatus, RoleType } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { PricingService } from "../orders/pricing.service";
 import {
   CustomOfferDto,
   CustomRequestDto,
@@ -61,7 +62,10 @@ function groupItemsToJson(items: GroupOrderItemInput[]): Prisma.InputJsonArray {
 
 @Injectable()
 export class FullWorkflowService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pricing: PricingService,
+  ) {}
 
   private async requireActiveRole(userId: string, role: RoleType) {
     const assignment = await this.prisma.userRole.findUnique({
@@ -137,6 +141,7 @@ export class FullWorkflowService {
         id: order.id,
         status: order.status,
         totalPaise: order.totalPaise,
+        deliveryPaise: order.deliveryPaise,
         createdAt: order.createdAt,
         kitchen: order.kitchen,
         items: order.items.map((item) => ({ name: item.dish.name, quantity: item.quantity })),
@@ -146,6 +151,7 @@ export class FullWorkflowService {
         status: delivery.order.status,
         deliveryStatus: delivery.status,
         totalPaise: delivery.order.totalPaise,
+        deliveryPaise: delivery.order.deliveryPaise,
         kitchen: delivery.order.kitchen,
         address: delivery.order.address,
         customer: delivery.order.customer,
@@ -282,11 +288,12 @@ export class FullWorkflowService {
     return this.prisma.$transaction(async (tx) => {
       await tx.delivery.update({
         where: { id: delivery.id },
-        data: { status: "DELIVERED", deliveredAt: new Date(), deliveryOtpHash: otpHash },
+        data: { status: "DELIVERED", deliveredAt: new Date(), deliveryOtpHash: null },
       });
       return tx.order.update({
         where: { id: orderId },
         data: { status: OrderStatus.DELIVERED },
+        select: { id: true, status: true, deliveryPaise: true },
       });
     });
   }
@@ -323,9 +330,12 @@ export class FullWorkflowService {
         throw new BadRequestException("Dish quantities must be positive whole numbers");
       }
     }
-    const quantity = dto.items.reduce((sum, item) => sum + item.quantity, 0);
-    const foodPaise = quantity * 4570;
-    const totalPaise = foodPaise + 1500 + quantity * 300 + 130;
+    const priceLines = dto.items.map((item) => {
+      const dish = dishes.find((entry) => entry.id === item.dishId);
+      if (!dish) throw new ConflictException("Scheduled dish is no longer available");
+      return { foodPaise: dish.basePricePaise, quantity: item.quantity };
+    });
+    const breakdown = this.pricing.calculateDeliveryOrder(priceLines, 3);
     return this.prisma.order.create({
       data: {
         customerId,
@@ -334,12 +344,13 @@ export class FullWorkflowService {
         variant: OrderVariant.SCHEDULED,
         status: OrderStatus.PLACED,
         scheduledAt,
-        totalPaise,
-        foodPaise,
-        deliveryPaise: 1500,
-        packagingPaise: quantity * 300,
-        processingPaise: 130,
-        commissionPaise: quantity * 457,
+        totalPaise: breakdown.totalPaise,
+        foodPaise: breakdown.foodPaise,
+        deliveryPaise: breakdown.deliveryPaise,
+        platformFeePaise: breakdown.platformFeePaise,
+        packagingPaise: breakdown.packagingPaise,
+        processingPaise: breakdown.processingPaise,
+        commissionPaise: breakdown.commissionPaise,
         items: {
           create: dto.items.map((item) => {
             const dish = dishes.find((entry) => entry.id === item.dishId);
@@ -355,7 +366,7 @@ export class FullWorkflowService {
         payments: {
           create: {
             provider: "TEST",
-            amountPaise: totalPaise,
+            amountPaise: breakdown.totalPaise,
             status: "CREATED",
             idempotencyKey: randomUUID(),
           },
@@ -465,6 +476,19 @@ export class FullWorkflowService {
     const participant = group.participants.find((entry) => entry.userId === userId);
     return {
       ...group,
+      kitchen: {
+        ...group.kitchen,
+        dishes: group.kitchen.dishes.map((dish) => {
+          const quote = this.pricing.calculateDishPrice(dish.basePricePaise, 3);
+          return {
+            ...dish,
+            customerPricePaise: quote.totalPaise,
+            customerDeliveryPaise: quote.deliveryPaise,
+            customerPlatformFeePaise: quote.platformFeePaise,
+            customerProcessingPaise: quote.processingPaise,
+          };
+        }),
+      },
       isOrganizer,
       hasJoined: isOrganizer || Boolean(participant),
       currentUserItems: isOrganizer
@@ -582,7 +606,7 @@ export class FullWorkflowService {
       }),
       this.prisma.dish.findMany({
         where: { id: { in: [...requestedByDish.keys()] }, kitchenId: group.kitchenId, active: true },
-        select: { id: true, portionsLeft: true },
+        select: { id: true, portionsLeft: true, basePricePaise: true },
       }),
     ]);
     if (!kitchen) throw new ConflictException("The selected kitchen is currently unavailable");
@@ -595,9 +619,13 @@ export class FullWorkflowService {
       }
     }
 
-    const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
-    const foodPaise = quantity * 4100;
-    const totalPaise = foodPaise + 500 + quantity * 300 + 100;
+    const dishById = new Map(dishes.map((dish) => [dish.id, dish]));
+    const priceLines = items.map((item) => {
+      const dish = dishById.get(item.dishId);
+      if (!dish) throw new ConflictException("Group order contains unavailable dishes");
+      return { foodPaise: dish.basePricePaise, quantity: item.quantity };
+    });
+    const breakdown = this.pricing.calculateDeliveryOrder(priceLines, 3);
     return this.prisma.$transaction(async (tx) => {
       for (const [dishId, requested] of requestedByDish) {
         const updated = await tx.dish.updateMany({
@@ -613,27 +641,32 @@ export class FullWorkflowService {
           addressId: group.addressId,
           variant: group.participantCount === 2 ? OrderVariant.DUO : OrderVariant.GROUP,
           status: OrderStatus.PLACED,
-          totalPaise,
-          foodPaise,
-          deliveryPaise: 500,
-          packagingPaise: quantity * 300,
-          processingPaise: 100,
-          commissionPaise: quantity * 410,
+          totalPaise: breakdown.totalPaise,
+          foodPaise: breakdown.foodPaise,
+          deliveryPaise: breakdown.deliveryPaise,
+          platformFeePaise: breakdown.platformFeePaise,
+          packagingPaise: breakdown.packagingPaise,
+          processingPaise: breakdown.processingPaise,
+          commissionPaise: breakdown.commissionPaise,
           items: {
-            create: items.map((item) => ({
-              dish: { connect: { id: item.dishId } },
-              quantity: item.quantity,
-              unitPricePaise: 5000,
-              customisations: {
-                spice: item.spice ?? "MEDIUM",
-                sweetness: item.sweetness ?? "NO_PREFERENCE",
-              } as Prisma.InputJsonValue,
-            })),
+            create: items.map((item) => {
+              const dish = dishById.get(item.dishId);
+              if (!dish) throw new ConflictException("Group order contains unavailable dishes");
+              return {
+                dish: { connect: { id: item.dishId } },
+                quantity: item.quantity,
+                unitPricePaise: dish.basePricePaise,
+                customisations: {
+                  spice: item.spice ?? "MEDIUM",
+                  sweetness: item.sweetness ?? "NO_PREFERENCE",
+                } as Prisma.InputJsonValue,
+              };
+            }),
           },
           payments: {
             create: {
               provider: "TEST",
-              amountPaise: totalPaise,
+              amountPaise: breakdown.totalPaise,
               status: "CREATED",
               idempotencyKey: randomUUID(),
             },

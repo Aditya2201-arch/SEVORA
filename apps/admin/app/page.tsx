@@ -17,6 +17,11 @@ interface DishListing {
   dishType: "SAVOURY" | "SWEET";
   kitchen: string;
   price: number;
+  basePricePaise: number;
+  allInPricePaise: number;
+  deliveryPaise: number;
+  platformFeePaise: number;
+  processingPaise: number;
   left: number;
   mode: string;
   image: string;
@@ -47,10 +52,10 @@ interface UserSession {
 }
 
 const sampleDishes: DishListing[] = [
-  { id: "sample-ap", kitchenId: "sample-own-kitchen", name: "Aloo Puri", dishType: "SAVOURY", kitchen: "Garhwali Rasoi", price: 65, left: 8, mode: "Ready Now", image: "AP", prep: "25 min", ownKitchen: true, availableNow: false },
-  { id: "sample-dc", kitchenId: "sample-pahadi", name: "Dal Chawal", dishType: "SAVOURY", kitchen: "Pahadi Maa", price: 65, left: 4, mode: "Made to Order", image: "DC", prep: "50 min", ownKitchen: false, availableNow: true },
-  { id: "sample-ka", kitchenId: "sample-mountain", name: "Kafuli", dishType: "SAVOURY", kitchen: "Mountain Kitchen", price: 65, left: 6, mode: "Made to Order", image: "KA", prep: "45 min", ownKitchen: false, availableNow: true },
-  { id: "sample-kheer", kitchenId: "sample-mountain", name: "Kheer", dishType: "SWEET", kitchen: "Mountain Kitchen", price: 55, left: 5, mode: "Made to Order", image: "KH", prep: "35 min", ownKitchen: false, availableNow: true },
+  { id: "sample-ap", kitchenId: "sample-own-kitchen", name: "Aloo Puri", dishType: "SAVOURY", kitchen: "Garhwali Rasoi", price: 82.6, basePricePaise: 6500, allInPricePaise: 8260, deliveryPaise: 1500, platformFeePaise: 100, processingPaise: 160, left: 8, mode: "Ready Now", image: "AP", prep: "25 min", ownKitchen: true, availableNow: false },
+  { id: "sample-dc", kitchenId: "sample-pahadi", name: "Dal Chawal", dishType: "SAVOURY", kitchen: "Pahadi Maa", price: 82.6, basePricePaise: 6500, allInPricePaise: 8260, deliveryPaise: 1500, platformFeePaise: 100, processingPaise: 160, left: 4, mode: "Made to Order", image: "DC", prep: "50 min", ownKitchen: false, availableNow: true },
+  { id: "sample-ka", kitchenId: "sample-mountain", name: "Kafuli", dishType: "SAVOURY", kitchen: "Mountain Kitchen", price: 82.6, basePricePaise: 6500, allInPricePaise: 8260, deliveryPaise: 1500, platformFeePaise: 100, processingPaise: 160, left: 6, mode: "Made to Order", image: "KA", prep: "45 min", ownKitchen: false, availableNow: true },
+  { id: "sample-kheer", kitchenId: "sample-mountain", name: "Kheer", dishType: "SWEET", kitchen: "Mountain Kitchen", price: 72.4, basePricePaise: 5500, allInPricePaise: 7240, deliveryPaise: 1500, platformFeePaise: 100, processingPaise: 140, left: 5, mode: "Made to Order", image: "KH", prep: "35 min", ownKitchen: false, availableNow: true },
 ];
 
 interface CatalogDishResponse {
@@ -59,6 +64,10 @@ interface CatalogDishResponse {
   name: string;
   dishType: "SAVOURY" | "SWEET";
   basePricePaise: number;
+  customerPricePaise: number;
+  customerDeliveryPaise: number;
+  customerPlatformFeePaise: number;
+  customerProcessingPaise: number;
   portionsLeft: number;
   preparationMode: string;
   prepTimeMinutes: number;
@@ -95,7 +104,12 @@ function mapCatalogDish(dish: CatalogDishResponse): DishListing {
     name: dish.name,
     dishType: dish.dishType,
     kitchen: dish.kitchen.name,
-    price: dish.basePricePaise / 100,
+    price: dish.customerPricePaise / 100,
+    basePricePaise: dish.basePricePaise,
+    allInPricePaise: dish.customerPricePaise,
+    deliveryPaise: dish.customerDeliveryPaise,
+    platformFeePaise: dish.customerPlatformFeePaise,
+    processingPaise: dish.customerProcessingPaise,
     left: dish.portionsLeft,
     mode: dish.preparationMode === "READY_NOW" ? "Ready Now" : "Made to Order",
     image: dish.name.slice(0, 2).toUpperCase(),
@@ -948,6 +962,23 @@ function CartCheckout({
   } | null>(null);
   const [trackingError, setTrackingError] = useState("");
 
+  const cartQuote = useMemo(() => cart.reduce((quote, item) => {
+    const quantity = item.quantity;
+    return {
+      foodPaise: quote.foodPaise + item.dish.basePricePaise * quantity,
+      deliveryPaise: quote.deliveryPaise + item.dish.deliveryPaise * quantity,
+      platformFeePaise: quote.platformFeePaise + item.dish.platformFeePaise * quantity,
+      processingPaise: quote.processingPaise + item.dish.processingPaise * quantity,
+      totalPaise: quote.totalPaise + item.dish.allInPricePaise * quantity,
+    };
+  }, {
+    foodPaise: 0,
+    deliveryPaise: 0,
+    platformFeePaise: 0,
+    processingPaise: 0,
+    totalPaise: 0,
+  }), [cart]);
+
   useEffect(() => {
     if (!addressId && addresses.length > 0) setAddressId(addresses[0].id);
     if (addresses.length > 0) setAddingAddress(false);
@@ -1061,7 +1092,7 @@ function CartCheckout({
         items: cart.map((item) => ({
           name: item.dish.name,
           quantity: item.quantity,
-          lineTotalPaise: Math.round(item.dish.price * 100) * item.quantity,
+          lineTotalPaise: item.dish.basePricePaise * item.quantity,
         })),
       });
       setCart([]);
@@ -1116,7 +1147,6 @@ function CartCheckout({
                 <strong>Rs {(item.lineTotalPaise / 100).toFixed(2)}</strong>
               </div>
             ))}
-            <div><span>Food subtotal</span><strong>Rs {(completedOrder.foodPaise / 100).toFixed(2)}</strong></div>
             <div><span>Delivery fee</span><strong>Rs {(completedOrder.deliveryPaise / 100).toFixed(2)}</strong></div>
             <div><span>Platform fee</span><strong>Rs {(completedOrder.platformFeePaise / 100).toFixed(2)}</strong></div>
             <div><span>Payment fee</span><strong>Rs {(completedOrder.processingPaise / 100).toFixed(2)}</strong></div>
@@ -1131,7 +1161,7 @@ function CartCheckout({
             <div className="checkout-items">
               {cart.map((item) => (
                 <div className="checkout-item" key={item.dish.id}>
-                  <div><strong>{item.dish.name}</strong><span>{item.dish.kitchen} · Rs {item.dish.price} each</span></div>
+                  <div><strong>{item.dish.name}</strong><span>{item.dish.kitchen} · Rs {item.dish.price.toFixed(2)} each (all-in)</span></div>
                   <div className="quantity-control">
                     <button aria-label={`Remove one ${item.dish.name}`} onClick={() => setCart((current) => current.flatMap((entry) => {
                       if (entry.dish.id !== item.dish.id) return [entry];
@@ -1147,6 +1177,22 @@ function CartCheckout({
                   <small className="portion-remaining">{Math.max(0, item.dish.left - item.quantity)} portions left</small>
                 </div>
               ))}
+            </div>
+          )}
+
+          {cart.length > 0 && (
+            <div className="payment-breakdown" aria-label="Order price breakdown">
+              <p className="settings-help">All-in price breakdown · fees are included per serving.</p>
+              {cart.map((item) => (
+                <div key={item.dish.id}>
+                  <span>{item.dish.name} × {item.quantity}</span>
+                  <strong>Rs {((item.dish.basePricePaise * item.quantity) / 100).toFixed(2)}</strong>
+                </div>
+              ))}
+              <div><span>Delivery fee</span><strong>Rs {(cartQuote.deliveryPaise / 100).toFixed(2)}</strong></div>
+              <div><span>Platform fee</span><strong>Rs {(cartQuote.platformFeePaise / 100).toFixed(2)}</strong></div>
+              <div><span>Payment fee</span><strong>Rs {(cartQuote.processingPaise / 100).toFixed(2)}</strong></div>
+              <div className="payment-total"><span>Total</span><strong>Rs {(cartQuote.totalPaise / 100).toFixed(2)}</strong></div>
             </div>
           )}
 
@@ -1262,6 +1308,13 @@ function CustomerView({
 
   const scheduleDish = [...availableDishes, ...scheduleSearchResults].find((dish) => dish.id === scheduleDishId);
   const customDish = [...availableDishes, ...customSearchResults].find((dish) => dish.id === customDishId);
+  const scheduleQuote = scheduleDish ? {
+    foodPaise: scheduleDish.basePricePaise * scheduleQuantity,
+    deliveryPaise: scheduleDish.deliveryPaise * scheduleQuantity,
+    platformFeePaise: scheduleDish.platformFeePaise * scheduleQuantity,
+    processingPaise: scheduleDish.processingPaise * scheduleQuantity,
+    totalPaise: scheduleDish.allInPricePaise * scheduleQuantity,
+  } : null;
   const customIsSweet = customDish
     ? customDish.dishType === "SWEET"
     : customReferenceDish
@@ -1476,7 +1529,10 @@ function CustomerView({
       });
       if (typeof order.id !== "string") throw new Error("Scheduled order was created without an ID.");
       await postApi(`/orders/${order.id}/test-payment`, {});
-      setFeedback(`Scheduled order ${order.id.slice(0, 8)} is confirmed. Test payment only; no money was charged.`);
+      const total = typeof order.totalPaise === "number"
+        ? ` Total: Rs ${(order.totalPaise / 100).toFixed(2)}.`
+        : "";
+      setFeedback(`Scheduled order ${order.id.slice(0, 8)} is confirmed.${total} Test payment only; no money was charged.`);
       notify("Scheduled order confirmed.");
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : "Could not schedule this order.");
@@ -1594,7 +1650,7 @@ function CustomerView({
                 <div className="dish-content">
                   <div className="dish-heading">
                     <div><h3>{dish.name}</h3><p>{dish.kitchen}</p></div>
-                    <strong>Rs {dish.price}</strong>
+                    <strong>Rs {dish.price.toFixed(2)} <small>all-in</small></strong>
                   </div>
                   <div className="badges">
                     <span className="green">Kitchen online</span>
@@ -1796,7 +1852,7 @@ function CustomerView({
                   }}>
                     <span><strong>{dish.name}</strong><small>{dish.kitchen}</small></span>
                     <span>{dish.left > 0
-                      ? `${dish.availableNow ? "Available now" : "Schedule for later"} · Rs ${dish.price.toFixed(2)} · ${dish.left} portions`
+                      ? `${dish.availableNow ? "Available now" : "Schedule for later"} · Rs ${dish.price.toFixed(2)} all-in · ${dish.left} portions`
                       : "Currently out of portions"}</span>
                   </button>
                 ))}
@@ -1824,7 +1880,7 @@ function CustomerView({
             )}
             {scheduleDish && (
               <div className="selected-dish">
-                <span><strong>{scheduleDish.name}</strong> · {scheduleDish.kitchen}<small>{scheduleDish.availableNow ? `Available now · Rs ${scheduleDish.price.toFixed(2)} · ${scheduleDish.left} portions` : `Not available right now · Rs ${scheduleDish.price.toFixed(2)} · schedule for a future date`}</small></span>
+                <span><strong>{scheduleDish.name}</strong> · {scheduleDish.kitchen}<small>{scheduleDish.availableNow ? `Available now · Rs ${scheduleDish.price.toFixed(2)} all-in · ${scheduleDish.left} portions` : `Not available right now · Rs ${scheduleDish.price.toFixed(2)} all-in · schedule for a future date`}</small></span>
                 <button className="text-button" type="button" onClick={() => {
                   setScheduleDishId("");
                   setScheduleQuery("");
@@ -1838,7 +1894,17 @@ function CustomerView({
                 setOrderView("custom");
               }}>Create a custom request for “{scheduleQuery}”</button>
             )}
-            {scheduleDish && <p className="settings-help">Final price is confirmed by the server. Scheduling a dish does not depend on its current availability.</p>}
+            {scheduleQuote && (
+              <div className="payment-breakdown" aria-label="Scheduled order price breakdown">
+                <p className="settings-help">All-in price breakdown · fees are included per serving.</p>
+                <div><span>Food subtotal</span><strong>Rs {(scheduleQuote.foodPaise / 100).toFixed(2)}</strong></div>
+                <div><span>Delivery fee</span><strong>Rs {(scheduleQuote.deliveryPaise / 100).toFixed(2)}</strong></div>
+                <div><span>Platform fee</span><strong>Rs {(scheduleQuote.platformFeePaise / 100).toFixed(2)}</strong></div>
+                <div><span>Payment fee</span><strong>Rs {(scheduleQuote.processingPaise / 100).toFixed(2)}</strong></div>
+                <div className="payment-total"><span>Total</span><strong>Rs {(scheduleQuote.totalPaise / 100).toFixed(2)}</strong></div>
+              </div>
+            )}
+            {scheduleDish && <p className="settings-help">Scheduling a dish does not depend on its current availability.</p>}
             <button className="primary" type="submit" disabled={busy || !scheduleDish}>{busy ? "Confirming..." : "Confirm scheduled order"}</button>
             {feedback && <p className="form-feedback" role="status">{feedback}</p>}
           </form>
@@ -1873,7 +1939,7 @@ function CustomerView({
                   }}>
                     <span><strong>{dish.name}</strong><small>{dish.kitchen}</small></span>
                     <span>{dish.left > 0
-                      ? `${dish.availableNow ? "Available now" : "Schedule for later"} · Rs ${dish.price.toFixed(2)} · ${dish.left} portions`
+                      ? `${dish.availableNow ? "Available now" : "Schedule for later"} · Rs ${dish.price.toFixed(2)} all-in · ${dish.left} portions`
                       : `${dish.dishType === "SWEET" ? "Sweet" : "Savory"} · currently unavailable`}</span>
                   </button>
                 ))}
@@ -1989,6 +2055,8 @@ function KitchenView({
     id: string;
     status: string;
     totalPaise: number;
+    foodPaise: number;
+    commissionPaise: number;
     items: Array<{ quantity: number; dish: { name: string } }>;
   };
   const [menu, setMenu] = useState<MenuDish[]>([]);
@@ -2280,7 +2348,12 @@ function KitchenView({
           {session && <p className="settings-help">Orders are checked every 10 seconds while this screen is open. Enable sound once on this device.</p>}
           {pendingOrder ? (
             <>
-              <div className="order-details"><strong>#{pendingOrder.id.slice(0, 8)}</strong><span>{pendingOrder.items.map((item) => `${item.quantity} x ${item.dish.name}`).join(", ")}</span><b>Rs {(pendingOrder.totalPaise / 100).toFixed(2)}</b></div>
+              <div className="order-details"><strong>#{pendingOrder.id.slice(0, 8)}</strong><span>{pendingOrder.items.map((item) => `${item.quantity} x ${item.dish.name}`).join(", ")}</span></div>
+              <div className="kitchen-earnings-preview">
+                <span>Food subtotal <strong>Rs {(pendingOrder.foodPaise / 100).toFixed(2)}</strong></span>
+                <span>Platform commission (10%) <strong>− Rs {(pendingOrder.commissionPaise / 100).toFixed(2)}</strong></span>
+                <strong>Expected kitchen earnings <b>Rs {((pendingOrder.foodPaise - pendingOrder.commissionPaise) / 100).toFixed(2)}</b></strong>
+              </div>
               <div className="action-row">
                 <button className="danger" onClick={() => void respondToOrder(pendingOrder.id, "reject")}>Reject</button>
                 <button className="primary" onClick={() => void respondToOrder(pendingOrder.id, "accept")}>Accept</button>

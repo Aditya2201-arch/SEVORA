@@ -1,16 +1,25 @@
 import { Injectable } from "@nestjs/common";
-import { RoleStatus, RoleType } from "@prisma/client";
+import { OrderStatus, RoleStatus, RoleType } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
 @Injectable()
 export class BackofficeService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async overview() {
+  async overview(includeAdminData = false) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const [ordersToday, activeKitchens, onlineRiders, gross, pendingApprovals, recentOrders] =
+    const [
+      ordersToday,
+      activeKitchens,
+      onlineRiders,
+      gross,
+      platformEarnings,
+      activeKitchenDetails,
+      pendingApprovals,
+      recentOrders,
+    ] =
       await Promise.all([
         this.prisma.order.count({ where: { createdAt: { gte: today } } }),
         this.prisma.kitchen.count({ where: { online: true, paused: false } }),
@@ -19,6 +28,33 @@ export class BackofficeService {
           where: { createdAt: { gte: today } },
           _sum: { totalPaise: true },
         }),
+        includeAdminData
+          ? this.prisma.order.aggregate({
+            where: {
+              status: {
+                notIn: [
+                  OrderStatus.PLACED,
+                  OrderStatus.KITCHEN_REJECTED,
+                  OrderStatus.CANCELLED,
+                  OrderStatus.REFUNDED,
+                  OrderStatus.FAILED_DELIVERY,
+                ],
+              },
+            },
+            _sum: { commissionPaise: true },
+          })
+          : Promise.resolve(null),
+        includeAdminData
+          ? this.prisma.kitchen.findMany({
+            where: { online: true, paused: false },
+            select: {
+              id: true,
+              name: true,
+              owner: { select: { displayName: true, phone: true } },
+            },
+            orderBy: { name: "asc" },
+          })
+          : Promise.resolve([]),
         this.prisma.userRole.count({
           where: {
             status: RoleStatus.PENDING,
@@ -52,6 +88,12 @@ export class BackofficeService {
       grossTodayPaise: gross._sum.totalPaise ?? 0,
       pendingApprovals,
       recentOrders,
+      ...(includeAdminData
+        ? {
+          platformEarningsPaise: platformEarnings?._sum.commissionPaise ?? 0,
+          activeKitchenDetails,
+        }
+        : {}),
     };
   }
 }

@@ -37,7 +37,13 @@ interface Overview {
   activeKitchens: number;
   onlineRiders: number;
   grossTodayPaise: number;
+  platformEarningsPaise?: number;
   pendingApprovals: number;
+  activeKitchenDetails?: Array<{
+    id: string;
+    name: string;
+    owner: { displayName: string | null; phone: string };
+  }>;
   recentOrders: Array<{
     id: string;
     status: string;
@@ -148,6 +154,7 @@ export default function BackofficePage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [activeKitchensExpanded, setActiveKitchensExpanded] = useState(false);
 
   const workspaceRole = profile?.activeRole as WorkspaceRole | undefined;
   const isAdmin = workspaceRole === "ADMIN";
@@ -229,6 +236,24 @@ export default function BackofficePage() {
       })
       .finally(() => setBusy(false));
   }, [activateWorkspace]);
+
+  useEffect(() => {
+    if (!token || !workspaceRole) return;
+    let active = true;
+    const refreshOverview = async () => {
+      try {
+        const data = await requestApi<Overview>("/backoffice/overview", token);
+        if (active) setOverview(data);
+      } catch (cause) {
+        if (active) setError(readableApiError(cause, "Could not refresh live dashboard data."));
+      }
+    };
+    const interval = window.setInterval(() => void refreshOverview(), 15000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [token, workspaceRole]);
 
   async function requestOtp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -371,12 +396,41 @@ export default function BackofficePage() {
 
           {overview ? (
             <>
-              <section className="metrics">
+              <section className={isAdmin ? "metrics metrics-admin" : "metrics"}>
                 <article><span>Orders today</span><strong>{overview.ordersToday}</strong></article>
-                <article><span>Online kitchens</span><strong>{overview.activeKitchens}</strong></article>
+                {isAdmin ? (
+                  <button
+                    className="metric-action"
+                    type="button"
+                    aria-expanded={activeKitchensExpanded}
+                    aria-controls="active-kitchen-details"
+                    onClick={() => setActiveKitchensExpanded((expanded) => !expanded)}
+                  >
+                    <span>Online kitchens · view contacts</span><strong>{overview.activeKitchens}</strong>
+                  </button>
+                ) : <article><span>Online kitchens</span><strong>{overview.activeKitchens}</strong></article>}
                 <article><span>Online riders</span><strong>{overview.onlineRiders}</strong></article>
                 <article><span>Gross order value today</span><strong>Rs {(overview.grossTodayPaise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong></article>
+                {isAdmin && (
+                  <article>
+                    <span>Platform earnings · 10% commission</span>
+                    <strong>Rs {((overview.platformEarningsPaise ?? 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                  </article>
+                )}
               </section>
+              {isAdmin && activeKitchensExpanded && (
+                <section className="panel" id="active-kitchen-details" aria-label="Active kitchen contacts">
+                  <div className="panel-heading"><div><p className="eyebrow">ONLINE NOW</p><h2>Active kitchens</h2></div></div>
+                  {(overview.activeKitchenDetails ?? []).length === 0
+                    ? <p className="muted">No kitchens are currently online.</p>
+                    : (overview.activeKitchenDetails ?? []).map((kitchen) => (
+                      <div className="list-row" key={kitchen.id}>
+                        <div><strong>{kitchen.name}</strong><span>{kitchen.owner.displayName ?? "Kitchen owner"}</span></div>
+                        <a href={`tel:${kitchen.owner.phone}`}>{kitchen.owner.phone}</a>
+                      </div>
+                    ))}
+                </section>
+              )}
               <section className="panel">
                 <div className="panel-heading"><div><p className="eyebrow">MARKETPLACE</p><h2>Recent orders</h2></div><span className="badge">{overview.pendingApprovals} pending role approvals</span></div>
                 {overview.recentOrders.length === 0 ? <p className="muted">No orders have been placed yet.</p> : (

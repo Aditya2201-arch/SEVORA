@@ -36,7 +36,7 @@ describe("PricingService", () => {
   });
 
   it("calculates menu-price checkout fees at the distance-band boundary", () => {
-    expect(pricing.calculateDeliveryOrder(5000, 3)).toEqual({
+    expect(pricing.calculateDeliveryOrder([{ foodPaise: 5000, quantity: 1 }], 3)).toEqual({
       totalPaise: 6730,
       foodPaise: 5000,
       deliveryPaise: 1500,
@@ -46,11 +46,28 @@ describe("PricingService", () => {
       commissionPaise: 500,
       kitchenReceivesPaise: 4500,
     });
-    expect(pricing.calculateDeliveryOrder(5000, 3.01).deliveryPaise).toBe(2500);
-    expect(pricing.calculateDeliveryOrder(5000, 5.01).deliveryPaise).toBe(4000);
-    expect(() => pricing.calculateDeliveryOrder(5000, 8.01)).toThrow(
+    expect(pricing.calculateDeliveryOrder([{ foodPaise: 5000, quantity: 1 }], 3.01).deliveryPaise).toBe(2500);
+    expect(pricing.calculateDeliveryOrder([{ foodPaise: 5000, quantity: 1 }], 5.01).deliveryPaise).toBe(4000);
+    expect(() => pricing.calculateDeliveryOrder([{ foodPaise: 5000, quantity: 1 }], 8.01)).toThrow(
       "Delivery is not available beyond 8 km from the kitchen",
     );
+  });
+
+  it("charges delivery and platform fees per serving and matches displayed dish prices", () => {
+    const displayedPrices = [
+      pricing.calculateDishPrice(5025, 3).totalPaise,
+      pricing.calculateDishPrice(5025, 3).totalPaise,
+    ];
+    const checkout = pricing.calculateDeliveryOrder([{ foodPaise: 5025, quantity: 2 }], 3);
+
+    expect(checkout).toMatchObject({
+      totalPaise: 13512,
+      foodPaise: 10050,
+      deliveryPaise: 3000,
+      platformFeePaise: 200,
+      processingPaise: 262,
+    });
+    expect(checkout.totalPaise).toBe(displayedPrices.reduce((sum, price) => sum + price, 0));
   });
 
   it("calculates straight-line distance from coordinates", () => {
