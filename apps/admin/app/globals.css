@@ -19,10 +19,26 @@ body { margin: 0; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 
+.sevora-logo { display: inline-flex; align-items: center; gap: 10px; color: #1f4d3a; text-decoration: none; }
+.sevora-logo-copy { display: grid; gap: 3px; }
+.sevora-wordmark, .sevora-loader-wordmark { font-family: Inter, "Segoe UI", Arial, sans-serif; font-size: 18px; font-weight: 800; letter-spacing: .3em; }
+.sevora-wordmark { margin-right: -.3em; }
+.sevora-logo-tagline { color: #54705f; font-size: 10px; font-weight: 500; letter-spacing: 0; }
+.sevora-spin { animation: sevora-rotate 1.4s linear infinite; }
+@keyframes sevora-rotate { to { transform: rotate(360deg); } }
+.sevora-loader-fullscreen { position: fixed; inset: 0; z-index: 1000; display: grid; align-content: center; justify-items: center; gap: 18px; min-height: 100vh; padding: 24px; background: #f7f1e3; color: #1f4d3a; text-align: center; }
+.sevora-loader-wordmark { margin-right: -.3em; font-size: 20px; }
+.sevora-loader-label { color: #54705f; font-size: 14px; }
+.sevora-loader-inline { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; vertical-align: middle; }
+.button-loading, .inline-loading { display: inline-flex; align-items: center; gap: 9px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+@media (prefers-reduced-motion: reduce) { .sevora-spin { animation: none; } }
+
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 230px 1fr; }
 .sidebar { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 24px 16px; background: #173729; color: white; }
-.brand { display: flex; align-items: center; gap: 10px; border: 0; background: transparent; color: white; font-size: 20px; font-weight: 800; letter-spacing: 1px; padding: 5px 8px 25px; }
-.brand-mark { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; background: #f1c75b; color: #173729; font-family: Georgia, serif; font-size: 24px; }
+.brand { display: flex; align-items: center; border: 0; background: transparent; padding: 5px 8px 25px; }
+.brand .sevora-logo { color: white; }
+.brand .sevora-wordmark { font-size: 15px; }
 .sidebar nav { display: grid; gap: 6px; }
 .nav-item { display: flex; align-items: center; gap: 12px; min-height: 46px; border: 0; border-radius: 10px; padding: 0 12px; background: transparent; color: #d8e3dc; text-align: left; }
 .nav-item.active { background: rgba(255,255,255,.12); color: white; }
@@ -36,8 +52,7 @@ button { cursor: pointer; }
 .workspace { min-width: 0; padding: 28px 36px 48px; }
 .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
 .topbar-brand { display: flex; align-items: center; gap: 10px; }
-.topbar-brand h1 { margin: 0; font-family: Georgia, serif; font-size: 32px; letter-spacing: 1px; }
-.topbar-brand-mark { flex: 0 0 38px; }
+.topbar-brand .sevora-wordmark { font-size: 28px; }
 .topbar-context { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
 .eyebrow { margin: 0; color: var(--muted); font-size: 13px; }
 .top-actions { display: flex; gap: 8px; }
@@ -243,15 +258,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 .group-error { border-color: #efc8c4; }
 .backoffice-link { display: inline-flex; align-items: center; text-decoration: none; }
 .empty-state { padding: 24px; border-radius: 10px; background: var(--cream); text-align: center; }
-.welcome-loading { min-height: 100vh; display: grid; place-items: center; background: var(--cream); color: var(--green); }
-.splash-brand { display: grid; justify-items: center; gap: 10px; }
-.splash-brand strong { color: var(--ink); font-size: 22px; letter-spacing: 1.2px; }
-.splash-brand small { color: var(--muted); font-size: 13px; letter-spacing: 0; }
 .welcome-shell { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 480px); align-items: center; gap: 7vw; padding: 7vw; background: var(--cream); }
 .welcome-brand { max-width: 600px; }
-.welcome-mark { width: 54px; height: 54px; display: grid; place-items: center; margin-bottom: 32px; border-radius: 17px; background: #f1c75b; color: #173729; font: 800 32px Georgia, serif; }
-.welcome-logo { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; color: #173729; font-size: 22px; font-weight: 900; letter-spacing: 1.2px; }
-.welcome-logo .welcome-mark { flex: 0 0 54px; margin: 0; }
+.welcome-logo { display: flex; align-items: center; margin-bottom: 28px; color: #1f4d3a; }
+.welcome-logo .sevora-wordmark { font-size: 22px; }
 .welcome-tagline { max-width: 470px; margin: 18px 0 10px; color: #173729; font: 600 22px/1.35 Georgia, serif; }
 .welcome-brand > p:last-of-type { max-width: 420px; color: var(--muted); font-size: 17px; line-height: 1.6; }
 .welcome-art { position: relative; width: min(390px, 100%); height: 100px; display: flex; align-items: center; justify-content: center; margin-top: 40px; border-radius: 100px; background: #e7eddc; color: #547343; }
@@ -326,8 +336,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
   .group-contribution { grid-template-columns: 1fr; gap: 5px; }
   .welcome-shell { grid-template-columns: 1fr; gap: 16px; padding: 24px 16px; align-content: center; }
   .welcome-brand { text-align: center; }
-  .welcome-mark { margin: 0 auto 15px; }
-  .welcome-brand h1 { font-size: 34px; }
   .welcome-brand > p:last-of-type { margin: 0 auto; font-size: 14px; }
   .welcome-art { display: none; }
   .welcome-card { padding: 22px; }

@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { getApiBaseUrl } from "./api-url";
+import { SevoraLoader } from "../components/SevoraLoader";
 
 interface RiderLocation {
   latitude: number | string;
@@ -303,7 +304,7 @@ export function RiderView({
               <a className="text-button" href={mapLink(job.kitchen.latitude, job.kitchen.longitude, job.kitchen.address) ?? "#"} target="_blank" rel="noreferrer">Navigate to kitchen</a>
             )}
             <button className="primary" disabled={busyJob === job.id} onClick={() => void updateJob(job.id, "accept")}>
-              {busyJob === job.id ? "Updating..." : "Accept delivery"}
+              {busyJob === job.id ? <span className="button-loading"><SevoraLoader size={22} />Updating...</span> : "Accept delivery"}
             </button>
           </article>
         ))}
@@ -376,7 +377,9 @@ function RiderDelivery({
       {route && <a className="text-button" href={route} target="_blank" rel="noreferrer">Open route in Maps</a>}
       <div className="action-row">
         {!isPickedUp && <button className="danger" disabled={busy} onClick={onReject}>Release delivery</button>}
-        {!isPickedUp && <button className="primary" disabled={busy} onClick={onPickup}>Confirm pickup</button>}
+        {!isPickedUp && <button className="primary" disabled={busy} onClick={onPickup}>
+          {busy ? <span className="button-loading"><SevoraLoader size={22} />Updating...</span> : "Confirm pickup"}
+        </button>}
       </div>
       {isPickedUp && (
         <form className="form-grid" onSubmit={async (event) => {
@@ -384,7 +387,9 @@ function RiderDelivery({
           if (await onDeliver(otp)) setOtp("");
         }}>
           <label>Customer delivery code<input required inputMode="numeric" pattern="[0-9]{4,6}" value={otp} onChange={(event) => setOtp(event.target.value)} /></label>
-          <button className="primary" type="submit" disabled={busy}>{busy ? "Completing..." : "Confirm delivered"}</button>
+          <button className="primary" type="submit" disabled={busy}>
+            {busy ? <span className="button-loading"><SevoraLoader size={22} />Completing...</span> : "Confirm delivered"}
+          </button>
         </form>
       )}
     </article>

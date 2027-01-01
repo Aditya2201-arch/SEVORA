@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { useParams } from "next/navigation";
 import { WelcomeFlow } from "../../welcome-flow";
 import { getApiBaseUrl } from "../../api-url";
+import { SevoraLoader } from "../../../components/SevoraLoader";
+import { SevoraLogo } from "../../../components/SevoraLogo";
 
 interface SessionProfile {
   id: string;
@@ -48,6 +50,7 @@ interface GroupParticipant {
 interface GroupData {
   id: string;
   participantCount: number;
+  groupDeliveryPaise: number;
   joinedCount: number;
   status: string;
   kitchen: { id: string; name: string; dishes: GroupDish[] };
@@ -179,17 +182,25 @@ export default function GroupInvitePage() {
         .filter(([, quantity]) => quantity > 0)
         .map(([dishId, quantity]) => ({ dishId, quantity })),
     ];
-    return items.reduce((quote, item) => {
+    const subtotal = items.reduce((quote, item) => {
       const dish = group.kitchen.dishes.find((entry) => entry.id === item.dishId);
       if (!dish) return quote;
       return {
         foodPaise: quote.foodPaise + dish.basePricePaise * item.quantity,
-        deliveryPaise: quote.deliveryPaise + dish.customerDeliveryPaise * item.quantity,
         platformFeePaise: quote.platformFeePaise + dish.customerPlatformFeePaise * item.quantity,
-        processingPaise: quote.processingPaise + dish.customerProcessingPaise * item.quantity,
-        totalPaise: quote.totalPaise + dish.customerPricePaise * item.quantity,
+        quantity: quote.quantity + item.quantity,
       };
-    }, { foodPaise: 0, deliveryPaise: 0, platformFeePaise: 0, processingPaise: 0, totalPaise: 0 });
+    }, { foodPaise: 0, platformFeePaise: 0, quantity: 0 });
+    if (subtotal.quantity === 0) return null;
+    const deliveryPaise = group.groupDeliveryPaise;
+    const processingPaise = Math.round((subtotal.foodPaise + deliveryPaise) * 0.02);
+    return {
+      foodPaise: subtotal.foodPaise,
+      deliveryPaise,
+      platformFeePaise: subtotal.platformFeePaise,
+      processingPaise,
+      totalPaise: subtotal.foodPaise + deliveryPaise + subtotal.platformFeePaise + processingPaise,
+    };
   }, [group, profile?.id, quantities]);
 
   async function saveItems(): Promise<GroupData> {
@@ -289,10 +300,10 @@ export default function GroupInvitePage() {
   return (
     <main className="group-invite-shell">
       <header className="group-invite-header">
-        <a href="/" className="group-home-link">← SEVORA</a>
+        <a href="/" className="group-home-link"><SevoraLogo size={36} /></a>
         <span>{profile.displayName ?? profile.phone}</span>
       </header>
-      {loading && <section className="panel"><p>Loading group order…</p></section>}
+      {loading && <SevoraLoader fullScreen label="Loading group order..." />}
       {!loading && error && <section className="panel group-error"><h1>Could not open group order</h1><p role="alert">{error}</p></section>}
       {!loading && group && (
         <>
@@ -315,7 +326,7 @@ export default function GroupInvitePage() {
                 <article className="group-dish-row" key={dish.id}>
                   <div className="group-dish-info">
                     <strong>{dish.name}</strong>
-                    <span>{dish.dishType === "SWEET" ? "Sweet" : "Savory"} · Rs {(dish.customerPricePaise / 100).toFixed(2)} all-in · {dish.portionsLeft} available</span>
+                    <span>{dish.dishType === "SWEET" ? "Sweet" : "Savory"} · Food Rs {(dish.basePricePaise / 100).toFixed(2)} per portion · {dish.portionsLeft} available</span>
                   </div>
                   <label className="group-quantity">Qty
                     <input
@@ -366,10 +377,12 @@ export default function GroupInvitePage() {
                 </div>
               )}
               <div className="group-form-actions">
-                <button className="secondary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save my dishes"}</button>
+                <button className="secondary" type="submit" disabled={busy}>
+                  {busy ? <span className="button-loading"><SevoraLoader size={22} />Saving…</span> : "Save my dishes"}
+                </button>
                 {group.isOrganizer && (
                   <button className="primary" type="button" disabled={busy} onClick={() => void checkout()}>
-                    {busy ? "Processing…" : group.order ? "Pay combined bill (test)" : "Checkout and pay once"}
+                    {busy ? <span className="button-loading"><SevoraLoader size={22} />Processing…</span> : group.order ? "Pay combined bill (test)" : "Checkout and pay once"}
                   </button>
                 )}
               </div>
@@ -379,7 +392,7 @@ export default function GroupInvitePage() {
               <h2>Organizer payment is pending</h2>
               <p>Your combined order is ready. Complete the test payment to confirm it.</p>
               <button className="primary" type="button" disabled={busy} onClick={() => void checkout()}>
-                {busy ? "Processing…" : "Pay combined bill (test)"}
+                {busy ? <span className="button-loading"><SevoraLoader size={22} />Processing…</span> : "Pay combined bill (test)"}
               </button>
             </section>
           ) : (

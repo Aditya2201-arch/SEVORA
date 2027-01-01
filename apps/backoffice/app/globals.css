@@ -1,6 +1,6 @@
 :root {
   color: #1f2923;
-  background: #f7f5ef;
+  background: #f7f1e3;
   font-family: Inter, "Segoe UI", Arial, sans-serif;
 }
 
@@ -8,12 +8,26 @@
 body { margin: 0; }
 button, input { font: inherit; }
 button { cursor: pointer; }
+.sevora-logo { display: inline-flex; align-items: center; gap: 10px; color: #1f4d3a; text-decoration: none; }
+.sevora-logo-copy { display: grid; gap: 3px; }
+.sevora-wordmark, .sevora-loader-wordmark { font-family: Inter, "Segoe UI", Arial, sans-serif; font-size: 18px; font-weight: 800; letter-spacing: .3em; }
+.sevora-wordmark { margin-right: -.3em; }
+.sevora-logo-tagline { color: #54705f; font-size: 10px; font-weight: 500; letter-spacing: 0; }
+.sevora-spin { animation: sevora-rotate 1.4s linear infinite; }
+@keyframes sevora-rotate { to { transform: rotate(360deg); } }
+.sevora-loader-fullscreen { position: fixed; inset: 0; z-index: 1000; display: grid; align-content: center; justify-items: center; gap: 18px; min-height: 100vh; padding: 24px; background: #f7f1e3; color: #1f4d3a; text-align: center; }
+.sevora-loader-wordmark { margin-right: -.3em; font-size: 20px; }
+.sevora-loader-label { color: #54705f; font-size: 14px; }
+.sevora-loader-inline { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; vertical-align: middle; }
+.button-loading, .inline-loading { display: inline-flex; align-items: center; gap: 9px; }
+.inline-loading { margin: 0; color: #54705f; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+@media (prefers-reduced-motion: reduce) { .sevora-spin { animation: none; } }
 .backoffice-shell { max-width: 1280px; min-height: 100vh; margin: 0 auto; padding: 28px 32px 20px; }
 .backoffice-header, .backoffice-user, .backoffice-brand, .backoffice-intro, .panel-heading, .actions, .staff-form { display: flex; align-items: center; }
 .backoffice-header, .backoffice-intro, .panel-heading { justify-content: space-between; gap: 18px; }
 .backoffice-header { padding-bottom: 20px; border-bottom: 1px solid #e7e9e4; }
-.backoffice-brand { gap: 9px; color: #173729; font-size: 19px; font-weight: 900; letter-spacing: 1px; text-decoration: none; }
-.backoffice-brand span { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 11px; background: #f1c75b; font: 800 24px Georgia, serif; }
+.backoffice-brand { gap: 12px; color: #1f4d3a; text-decoration: none; }
 .backoffice-brand small { margin-left: 8px; color: #68736d; font-size: 10px; letter-spacing: .8px; }
 .backoffice-user { gap: 12px; color: #68736d; font-size: 13px; }
 .backoffice-user b, .badge { border-radius: 20px; background: #e8f4ec; color: #1f7a4d; padding: 6px 10px; font-size: 11px; }

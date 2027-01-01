@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SEVORA Backoffice",
+  title: "SEVORA",
   description: "Internal SEVORA operations workspace",
 };
 

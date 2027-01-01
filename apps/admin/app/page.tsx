@@ -6,6 +6,8 @@ import { authenticatedFetch, prepareSession } from "./api-client";
 import { getApiBaseUrl } from "./api-url";
 import { searchDishCatalog, type DishReference } from "./dish-catalog";
 import { RiderView } from "./rider-view";
+import { SevoraLoader } from "../components/SevoraLoader";
+import { SevoraLogo } from "../components/SevoraLogo";
 
 type Role = "Customer" | "Home Kitchen" | "Rider" | "Settings";
 type UserRole = "CUSTOMER" | "KITCHEN" | "RIDER";
@@ -156,6 +158,7 @@ export default function Home() {
   const [session, setSession] = useState<UserSession | null>(null);
   const [showWelcome, setShowWelcome] = useState(false);
   const [bootstrapped, setBootstrapped] = useState(false);
+  const [bootstrapError, setBootstrapError] = useState("");
   const [catalog, setCatalog] = useState<DishListing[]>(sampleDishes);
   const [catalogLoadedForSession, setCatalogLoadedForSession] = useState(false);
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
@@ -163,12 +166,20 @@ export default function Home() {
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
 
   useEffect(() => {
+    const startedAt = Date.now();
+    let active = true;
+    const finishBootstrap = () => {
+      const delay = Math.max(0, 400 - (Date.now() - startedAt));
+      window.setTimeout(() => {
+        if (active) setBootstrapped(true);
+      }, delay);
+    };
     const token = window.sessionStorage.getItem("sevora.accessToken");
     const refreshToken = window.sessionStorage.getItem("sevora.refreshToken");
     if (!token && !refreshToken) {
       setShowWelcome(window.localStorage.getItem("sevora.previewMode") !== "true");
-      setBootstrapped(true);
-      return;
+      finishBootstrap();
+      return () => { active = false; };
     }
     prepareSession()
       .then(() => authenticatedFetch("/roles/me"))
@@ -188,12 +199,14 @@ export default function Home() {
                 : "Customer",
         );
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
         setShowWelcome(true);
+        setBootstrapError(cause instanceof TypeError && cause.message.toLowerCase().includes("fetch")
+          ? `Cannot reach the SEVORA API at ${getApiBaseUrl()}. Check that the API is running and accessible.`
+          : cause instanceof Error ? cause.message : "Could not restore your SEVORA session.");
       })
-      .finally(() => {
-        setBootstrapped(true);
-      });
+      .finally(finishBootstrap);
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -452,19 +465,12 @@ export default function Home() {
   ];
 
   if (!bootstrapped) {
-    return (
-      <main className="welcome-loading" aria-label="Loading SEVORA">
-        <div className="splash-brand">
-          <div className="brand-mark" aria-hidden="true">S</div>
-          <strong>SEVORA</strong>
-          <small>Ab ghar ki yaad nahi, ghar ka khaana.</small>
-        </div>
-      </main>
-    );
+    return <SevoraLoader fullScreen />;
   }
   if (showWelcome) {
     return (
       <WelcomeFlow
+        initialError={bootstrapError}
         onPreview={() => {
           window.localStorage.setItem("sevora.previewMode", "true");
           setShowWelcome(false);
@@ -493,8 +499,7 @@ export default function Home() {
     <main className="app-shell">
       <aside className="sidebar">
         <button className="brand" onClick={() => changeRole("Customer")} aria-label="SEVORA home">
-          <span className="brand-mark">S</span>
-          <span>SEVORA</span>
+          <SevoraLogo size={38} />
         </button>
         <nav aria-label="Main navigation">
           {navigation.map((item) => (
@@ -521,10 +526,7 @@ export default function Home() {
         <header className="topbar">
           <div>
             <p className="eyebrow">{today}</p>
-            <div className="topbar-brand">
-              <span className="brand-mark topbar-brand-mark" aria-hidden="true">S</span>
-              <h1>SEVORA</h1>
-            </div>
+            <div className="topbar-brand"><SevoraLogo size={38} /></div>
             <p className="topbar-context">
               {role === "Customer" ? "Customer" : role === "Home Kitchen" ? kitchenName || "Home Kitchen workspace" : `${role} workspace`}
             </p>
@@ -674,7 +676,9 @@ function KitchenSetup({
         <label>Kitchen address<input required minLength={5} value={address} onChange={(event) => setAddress(event.target.value)} placeholder="House, street, locality, city" /></label>
         <label>FSSAI number (optional)<input value={fssaiNumber} onChange={(event) => setFssaiNumber(event.target.value)} /></label>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button className="primary" type="submit" disabled={busy}>{busy ? "Creating profile..." : "Create kitchen profile"}</button>
+        <button className="primary" type="submit" disabled={busy}>
+          {busy ? <span className="button-loading"><SevoraLoader size={22} />Creating profile...</span> : "Create kitchen profile"}
+        </button>
       </form>
     </section>
   );
@@ -806,7 +810,7 @@ function SettingsView({
                   />
                 </label>
                 <button className="primary" type="submit" disabled={savingName || nameDraft.trim().length < 2}>
-                  {savingName ? "Saving..." : "Save name"}
+                  {savingName ? <span className="button-loading"><SevoraLoader size={22} />Saving...</span> : "Save name"}
                 </button>
               </form>
             </>
@@ -1201,7 +1205,7 @@ function CartCheckout({
           )}
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="primary full" disabled={busy || cart.length === 0 || !session} onClick={() => void placeOrder()}>
-            {busy ? "Placing order..." : "Confirm order and test payment"}
+            {busy ? <span className="button-loading"><SevoraLoader size={22} />Placing order...</span> : "Confirm order and test payment"}
           </button>
         </>
       )}
@@ -1674,7 +1678,7 @@ function CustomerView({
                   })
                   .catch((error: unknown) => setMyOrdersError(error instanceof Error ? error.message : "Could not refresh your orders."))
                   .finally(() => setMyOrdersLoading(false));
-              }}>{myOrdersLoading ? "Refreshing..." : "Refresh orders"}</button>}
+              }}>{myOrdersLoading ? <span className="button-loading"><SevoraLoader size={22} />Refreshing...</span> : "Refresh orders"}</button>}
             </div>
             {!session ? (
               <div className="empty-state">
@@ -1685,7 +1689,7 @@ function CustomerView({
               <>
                 <p className="settings-help">Order status and rider location refresh automatically every 10 seconds while this tab is open.</p>
                 {myOrdersError && <p className="form-error" role="alert">{myOrdersError}</p>}
-                {myOrdersLoading && myOrders.length === 0 && <p className="settings-help">Loading your orders...</p>}
+                {myOrdersLoading && myOrders.length === 0 && <p className="inline-loading"><SevoraLoader /><span>Loading your orders...</span></p>}
                 {!myOrdersLoading && myOrders.length === 0 && <div className="empty-state">Your confirmed orders will appear here.</div>}
                 <div className="my-orders-list">
                   {myOrders.map((order) => {
@@ -1748,7 +1752,7 @@ function CustomerView({
                               onClick={() => void getDeliveryCode(order.id)}
                             >
                               {loadingDeliveryCode === order.id
-                                ? "Getting OTP..."
+                                ? <span className="button-loading"><SevoraLoader size={22} />Getting OTP...</span>
                                 : deliveryCodes[order.id] ? "Get a fresh delivery OTP" : "Show delivery OTP"}
                             </button>
                           </div>
@@ -1881,7 +1885,9 @@ function CustomerView({
               </div>
             )}
             {scheduleDish && <p className="settings-help">Scheduling a dish does not depend on its current availability.</p>}
-            <button className="primary" type="submit" disabled={busy || !scheduleDish}>{busy ? "Confirming..." : "Confirm scheduled order"}</button>
+            <button className="primary" type="submit" disabled={busy || !scheduleDish}>
+              {busy ? <span className="button-loading"><SevoraLoader size={22} />Confirming...</span> : "Confirm scheduled order"}
+            </button>
             {feedback && <p className="form-feedback" role="status">{feedback}</p>}
           </form>
         )}
@@ -1960,7 +1966,9 @@ function CustomerView({
             </div>
             <label className="wide">Allergies or ingredients to avoid<textarea value={allergies} onChange={(event) => setAllergies(event.target.value)} placeholder="For example: peanuts, dairy, onion..." /></label>
             <label className="wide">Anything else for the kitchen?<textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} placeholder="Describe how you would like this dish prepared..." /></label>
-            <button className="primary" type="submit" disabled={busy || !customQuery.trim()}>{busy ? "Sending request..." : "Send custom meal request"}</button>
+            <button className="primary" type="submit" disabled={busy || !customQuery.trim()}>
+              {busy ? <span className="button-loading"><SevoraLoader size={22} />Sending request...</span> : "Send custom meal request"}
+            </button>
             {feedback && <p className="form-feedback" role="status">{feedback}</p>}
             {!session && <p className="test-otp">Preview only: sign in to send this request to a kitchen.</p>}
           </form>
@@ -1981,9 +1989,12 @@ function CustomerView({
             </div>
             <div className="group-summary">
               <span>{participants} PEOPLE · ONE ORGANIZER PAYMENT</span>
-              <strong>Choose dishes after inviting</strong>
+              <strong>Delivery Rs {((2000 + (participants - 2) * 700) / 100).toFixed(2)}</strong>
             </div>
-            <button className="primary" type="submit" disabled={busy || !groupKitchenId}>{busy ? "Creating invite..." : "Create shareable invite"}</button>
+            <p className="settings-help">Group delivery is Rs 20 for 2 people, plus Rs 7 per additional person.</p>
+            <button className="primary" type="submit" disabled={busy || !groupKitchenId}>
+              {busy ? <span className="button-loading"><SevoraLoader size={22} />Creating invite...</span> : "Create shareable invite"}
+            </button>
             {feedback && <p className="form-feedback" role="status">{feedback}</p>}
             {groupInvitation && (
               <div className="group-invitation">
@@ -2350,7 +2361,7 @@ function KitchenView({
           <div className="location-entry">
             <label className="wide">Kitchen address<input required minLength={5} value={kitchenAddress} onChange={(event) => setKitchenAddress(event.target.value)} /></label>
             <button className="primary" type="button" disabled={locationBusy} onClick={() => void saveKitchenLocation()}>
-              {locationBusy ? "Saving..." : "Save address"}
+              {locationBusy ? <span className="button-loading"><SevoraLoader size={22} />Saving...</span> : "Save address"}
             </button>
           </div>
           {locationMessage && <p className="settings-help" role="status">{locationMessage}</p>}
@@ -2401,7 +2412,9 @@ function KitchenView({
             </select>
           </label>
           <div className="action-row">
-            <button className="primary" type="submit" disabled={busy}>{busy ? "Saving..." : editingDishId ? "Save changes" : "Save dish"}</button>
+            <button className="primary" type="submit" disabled={busy}>
+              {busy ? <span className="button-loading"><SevoraLoader size={22} />Saving...</span> : editingDishId ? "Save changes" : "Save dish"}
+            </button>
             <button className="secondary" type="button" onClick={() => { setShowDishForm(false); resetDishForm(); }}>Cancel</button>
           </div>
         </form>}

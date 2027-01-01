@@ -82,6 +82,31 @@ export class PricingService {
     return this.calculateDeliveryOrder([{ foodPaise, quantity: 1 }], distanceKm);
   }
 
+  calculateGroupDeliveryPaise(participantCount: number): number {
+    if (!Number.isSafeInteger(participantCount) || participantCount < 2 || participantCount > 20) {
+      throw new BadRequestException("Group orders must include 2 to 20 people");
+    }
+    return 2000 + (participantCount - 2) * 700;
+  }
+
+  calculateGroupDeliveryOrder(
+    items: DeliveryPriceLine[],
+    distanceKm: number,
+    participantCount: number,
+  ): Breakdown {
+    const breakdown = this.calculateDeliveryOrder(items, distanceKm);
+    const deliveryPaise = this.calculateGroupDeliveryPaise(participantCount);
+    const processingPaise = Math.round((breakdown.foodPaise + deliveryPaise) * 0.02);
+    const totalPaise = breakdown.foodPaise
+      + deliveryPaise
+      + breakdown.platformFeePaise
+      + processingPaise;
+    if (!Number.isSafeInteger(totalPaise) || !Number.isSafeInteger(processingPaise)) {
+      throw new BadRequestException("Order total exceeds the supported amount");
+    }
+    return { ...breakdown, deliveryPaise, processingPaise, totalPaise };
+  }
+
   distanceBetweenCoordinatesKm(
     latitudeA: number,
     longitudeA: number,

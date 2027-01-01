@@ -2,6 +2,8 @@
 
 import { FormEvent, useState } from "react";
 import { getApiBaseUrl } from "./api-url";
+import { SevoraLoader } from "../components/SevoraLoader";
+import { SevoraLogo } from "../components/SevoraLogo";
 
 function readableApiError(cause: unknown, fallback: string): string {
   if (cause instanceof TypeError && cause.message.toLowerCase().includes("fetch")) {
@@ -26,9 +28,11 @@ interface Tokens {
 export function WelcomeFlow({
   onComplete,
   onPreview,
+  initialError = "",
 }: {
   onComplete: (profile: SessionProfile, tokens: Tokens) => void;
   onPreview: () => void;
+  initialError?: string;
 }) {
   const [step, setStep] = useState<"phone" | "otp" | "roles" | "name">("phone");
   const [phone, setPhone] = useState("");
@@ -38,7 +42,7 @@ export function WelcomeFlow({
   const [selectedRoles, setSelectedRoles] = useState<string[]>(["CUSTOMER"]);
   const [tokens, setTokens] = useState<Tokens | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
 
   async function requestOtp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -177,8 +181,7 @@ export function WelcomeFlow({
     <main className="welcome-shell">
       <section className="welcome-brand">
         <div className="welcome-logo">
-          <div className="welcome-mark" aria-hidden="true">S</div>
-          <strong>SEVORA</strong>
+          <SevoraLogo size={54} />
         </div>
         <p className="eyebrow">SRINAGAR GARHWAL · UTTARAKHAND</p>
         <p className="welcome-tagline">Ab ghar ki yaad nahi, ghar ka khaana.</p>
@@ -203,7 +206,9 @@ export function WelcomeFlow({
                   required
                 />
               </label>
-              <button className="primary full" disabled={busy}>{busy ? "Sending code..." : "Continue with phone"}</button>
+              <button className="primary full" disabled={busy}>
+                {busy ? <span className="button-loading"><SevoraLoader size={22} />Sending code...</span> : "Continue with phone"}
+              </button>
             </form>
             <button className="preview-link" onClick={onPreview}>Explore interactive preview without signing in</button>
           </>
@@ -225,7 +230,9 @@ export function WelcomeFlow({
                 />
               </label>
               {testOtp && <p className="test-otp">Development OTP: <strong>{testOtp}</strong></p>}
-              <button className="primary full" disabled={busy}>{busy ? "Verifying..." : "Verify and continue"}</button>
+              <button className="primary full" disabled={busy}>
+                {busy ? <span className="button-loading"><SevoraLoader size={22} />Verifying...</span> : "Verify and continue"}
+              </button>
             </form>
             <button className="preview-link" onClick={() => setStep("phone")}>Use a different phone number</button>
           </>
@@ -257,7 +264,7 @@ export function WelcomeFlow({
                 ))}
               </div>
               <button className="primary full" disabled={busy || selectedRoles.length === 0}>
-                {busy ? "Setting up your account..." : "Continue"}
+                {busy ? <span className="button-loading"><SevoraLoader size={22} />Setting up your account...</span> : "Continue"}
               </button>
             </form>
           </>
@@ -280,7 +287,7 @@ export function WelcomeFlow({
                 />
               </label>
               <button className="primary full" disabled={busy || displayName.trim().length < 2}>
-                {busy ? "Saving..." : "Save and continue"}
+                {busy ? <span className="button-loading"><SevoraLoader size={22} />Saving...</span> : "Save and continue"}
               </button>
             </form>
           </>

@@ -21,6 +21,11 @@ import {
   ScheduledOrderDto,
 } from "./full-workflow.dto";
 
+const RIDER_ELIGIBLE_ORDER_STATUSES = [
+  OrderStatus.KITCHEN_ACCEPTED,
+  OrderStatus.PREPARING,
+] as const;
+
 function parseGroupItems(value: unknown): GroupOrderItemInput[] {
   if (!Array.isArray(value)) throw new BadRequestException("Group order items are invalid");
   return value.map((entry) => {
@@ -101,7 +106,7 @@ export class FullWorkflowService {
       rider.online
         ? this.prisma.order.findMany({
           where: {
-            status: OrderStatus.KITCHEN_ACCEPTED,
+            status: { in: [...RIDER_ELIGIBLE_ORDER_STATUSES] },
             OR: [
               { delivery: { is: null } },
               { delivery: { is: { riderId: null } } },
@@ -184,7 +189,7 @@ export class FullWorkflowService {
 
     return this.prisma.$transaction(async (tx) => {
       const claimed = await tx.order.updateMany({
-        where: { id: orderId, status: OrderStatus.KITCHEN_ACCEPTED },
+        where: { id: orderId, status: { in: [...RIDER_ELIGIBLE_ORDER_STATUSES] } },
         data: { status: OrderStatus.RIDER_ASSIGNED },
       });
       if (claimed.count !== 1) {
@@ -476,6 +481,7 @@ export class FullWorkflowService {
     const participant = group.participants.find((entry) => entry.userId === userId);
     return {
       ...group,
+      groupDeliveryPaise: this.pricing.calculateGroupDeliveryPaise(group.participantCount),
       kitchen: {
         ...group.kitchen,
         dishes: group.kitchen.dishes.map((dish) => {
@@ -625,7 +631,7 @@ export class FullWorkflowService {
       if (!dish) throw new ConflictException("Group order contains unavailable dishes");
       return { foodPaise: dish.basePricePaise, quantity: item.quantity };
     });
-    const breakdown = this.pricing.calculateDeliveryOrder(priceLines, 3);
+    const breakdown = this.pricing.calculateGroupDeliveryOrder(priceLines, 3, group.participantCount);
     return this.prisma.$transaction(async (tx) => {
       for (const [dishId, requested] of requestedByDish) {
         const updated = await tx.dish.updateMany({

@@ -70,6 +70,23 @@ describe("PricingService", () => {
     expect(checkout.totalPaise).toBe(displayedPrices.reduce((sum, price) => sum + price, 0));
   });
 
+  it("charges group delivery at Rs 20 for two people plus Rs 7 per additional person", () => {
+    expect(pricing.calculateGroupDeliveryPaise(2)).toBe(2000);
+    expect(pricing.calculateGroupDeliveryPaise(3)).toBe(2700);
+    expect(pricing.calculateGroupDeliveryPaise(4)).toBe(3400);
+    expect(() => pricing.calculateGroupDeliveryPaise(1)).toThrow("Group orders must include 2 to 20 people");
+
+    expect(pricing.calculateGroupDeliveryOrder([{ foodPaise: 5000, quantity: 2 }], 3, 2)).toMatchObject({
+      totalPaise: 12440,
+      foodPaise: 10000,
+      deliveryPaise: 2000,
+      platformFeePaise: 200,
+      processingPaise: 240,
+      commissionPaise: 1000,
+      kitchenReceivesPaise: 9000,
+    });
+  });
+
   it("calculates straight-line distance from coordinates", () => {
     expect(pricing.distanceBetweenCoordinatesKm(0, 0, 0, 1)).toBeCloseTo(111.195, 2);
     expect(() => pricing.distanceBetweenCoordinatesKm(91, 0, 0, 0)).toThrow(

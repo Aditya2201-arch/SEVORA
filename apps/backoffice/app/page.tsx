@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { getApiBaseUrl } from "./api-url";
+import { SevoraLoader } from "../components/SevoraLoader";
+import { SevoraLogo } from "../components/SevoraLogo";
 
 function readableApiError(cause: unknown, fallback: string): string {
   if (cause instanceof TypeError && cause.message.toLowerCase().includes("fetch")) {
@@ -153,6 +155,7 @@ export default function BackofficePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeKitchensExpanded, setActiveKitchensExpanded] = useState(false);
 
@@ -215,9 +218,22 @@ export default function BackofficePage() {
   }, [loadWorkspace]);
 
   useEffect(() => {
+    const startedAt = Date.now();
+    let active = true;
+    const finishSessionCheck = () => {
+      const delay = Math.max(0, 400 - (Date.now() - startedAt));
+      window.setTimeout(() => {
+        if (!active) return;
+        setBusy(false);
+        setCheckingSession(false);
+      }, delay);
+    };
     const storedToken = window.sessionStorage.getItem("sevora.accessToken");
     const storedRefreshToken = window.sessionStorage.getItem("sevora.refreshToken");
-    if (!storedToken && !storedRefreshToken) return;
+    if (!storedToken && !storedRefreshToken) {
+      finishSessionCheck();
+      return () => { active = false; };
+    }
     setBusy(true);
     let sessionToken: Promise<string>;
     if (storedToken && hasSessionId(storedToken)) {
@@ -234,7 +250,8 @@ export default function BackofficePage() {
       .catch((cause: unknown) => {
         setError(readableApiError(cause, "Could not verify company access."));
       })
-      .finally(() => setBusy(false));
+      .finally(finishSessionCheck);
+    return () => { active = false; };
   }, [activateWorkspace]);
 
   useEffect(() => {
@@ -357,10 +374,15 @@ export default function BackofficePage() {
     setNotice("");
   }
 
+  if (checkingSession) return <SevoraLoader fullScreen />;
+
   return (
     <main className="backoffice-shell">
       <header className="backoffice-header">
-        <a href="/" className="backoffice-brand"><span>S</span> SEVORA <small>COMPANY WORKSPACE</small></a>
+        <a href="/" aria-label="SEVORA Company Workspace" className="backoffice-brand">
+          <SevoraLogo size={42} />
+          <small>COMPANY WORKSPACE</small>
+        </a>
         {profile && <div className="backoffice-user"><span>{profile.displayName ?? profile.phone}</span><b>{workspaceRole}</b><button onClick={signOut}>Sign out</button></div>}
       </header>
 
@@ -372,13 +394,17 @@ export default function BackofficePage() {
           {!otpRequested ? (
             <form onSubmit={(event) => void requestOtp(event)}>
               <label>Phone number<input required type="tel" autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+91 98765 43210" /></label>
-              <button className="primary" type="submit" disabled={busy}>{busy ? "Sending code…" : "Send sign-in code"}</button>
+              <button className="primary" type="submit" disabled={busy}>
+                {busy ? <span className="button-loading"><SevoraLoader />Sending code…</span> : "Send sign-in code"}
+              </button>
             </form>
           ) : (
             <form onSubmit={(event) => void verifyOtp(event)}>
               <label>Verification code<input required inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={(event) => setOtp(event.target.value)} /></label>
               {testOtp && <p className="test-otp">Development OTP: <strong>{testOtp}</strong></p>}
-              <button className="primary" type="submit" disabled={busy}>{busy ? "Verifying…" : "Verify company access"}</button>
+              <button className="primary" type="submit" disabled={busy}>
+                {busy ? <span className="button-loading"><SevoraLoader />Verifying…</span> : "Verify company access"}
+              </button>
             </form>
           )}
           {error && <p className="form-error" role="alert">{error}</p>}
@@ -388,7 +414,7 @@ export default function BackofficePage() {
           <section className="backoffice-intro">
             <div><p className="eyebrow">OPERATIONS</p><h1>{isAdmin ? "Admin dashboard" : "Staff dashboard"}</h1><p>Live SEVORA activity from the shared marketplace database.</p></div>
             <button className="secondary" type="button" disabled={refreshing} onClick={() => void refreshWorkspaceData()}>
-              {refreshing ? "Refreshing data..." : "Refresh data"}
+              {refreshing ? <span className="button-loading"><SevoraLoader />Refreshing data...</span> : "Refresh data"}
             </button>
           </section>
           {error && <p className="form-error" role="alert">{error}</p>}
@@ -451,7 +477,7 @@ export default function BackofficePage() {
                 )}
               </section>
             </>
-          ) : <section className="panel"><p>Loading company data…</p></section>}
+          ) : <section className="panel"><p className="inline-loading"><SevoraLoader /><span>Loading company data…</span></p></section>}
 
           {isAdmin && (
             <div className="admin-sections">
@@ -468,7 +494,9 @@ export default function BackofficePage() {
                 <div className="panel-heading"><div><p className="eyebrow">ACCESS CONTROL</p><h2>Company staff</h2></div><span className="badge">{staff.length}</span></div>
                 <form className="staff-form" onSubmit={(event) => void addStaff(event)}>
                   <label>Staff phone number<input required type="tel" value={staffPhone} onChange={(event) => setStaffPhone(event.target.value)} placeholder="+91 98765 43210" /></label>
-                  <button className="primary" disabled={busy}>Grant staff access</button>
+                  <button className="primary" disabled={busy}>
+                    {busy ? <span className="button-loading"><SevoraLoader />Granting access…</span> : "Grant staff access"}
+                  </button>
                 </form>
                 <p className="muted">The staff member must sign in to SEVORA once before you can grant access.</p>
                 {staff.map((member) => <div className="staff-row" key={member.id}><strong>{member.user.displayName ?? member.user.phone}</strong><span>{member.user.phone}</span></div>)}
