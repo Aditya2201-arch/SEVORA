@@ -105,7 +105,12 @@ export function RiderView({
   const [currentPosition, setCurrentPosition] = useState<{ latitude: number; longitude: number; accuracyM: number | null } | null>(null);
   const [completedEarnings, setCompletedEarnings] = useState<number | null>(null);
   const [notificationMessage, setNotificationMessage] = useState("");
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>("default");
   const knownAvailableJobs = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (typeof Notification !== "undefined") setNotificationPermission(Notification.permission);
+  }, []);
 
   useEffect(() => {
     if (!session || session.activeRole !== "RIDER") {
@@ -163,15 +168,18 @@ export function RiderView({
       return;
     }
     if (Notification.permission === "granted") {
+      setNotificationPermission("granted");
       setNotificationMessage("");
       return;
     }
     if (Notification.permission === "denied") {
+      setNotificationPermission("denied");
       setNotificationMessage("Browser notifications are blocked. Allow them in browser site settings to receive alerts.");
       return;
     }
     try {
       const permission = await Notification.requestPermission();
+      setNotificationPermission(permission);
       setNotificationMessage(permission === "granted"
         ? ""
         : "Browser notifications are off. Keep the Rider tab open to see new deliveries.");
@@ -299,6 +307,11 @@ export function RiderView({
           <p className="eyebrow">Delivery status</p>
           <h2>{online ? "You are available" : "You are offline"}</h2>
           <p className="settings-help">You will see kitchen-confirmed orders within your service area.</p>
+          {online && typeof Notification !== "undefined" && notificationPermission !== "granted" && (
+            <button className="secondary" type="button" onClick={() => void enableRiderNotifications()}>
+              Enable browser notifications
+            </button>
+          )}
         </div>
         <button
           className={online ? "toggle on" : "toggle"}
