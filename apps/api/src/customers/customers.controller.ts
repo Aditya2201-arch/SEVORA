@@ -31,6 +31,9 @@ export class CustomersController {
   ) {
     const line1 = dto.line1.trim();
     if (!line1) throw new BadRequestException("Enter your delivery address.");
+    if ((dto.latitude === undefined) !== (dto.longitude === undefined)) {
+      throw new BadRequestException("Provide both latitude and longitude for a GPS location.");
+    }
     return this.prisma.address.create({
       data: {
         userId: user.sub,
@@ -39,6 +42,9 @@ export class CustomersController {
         city: dto.city?.trim() || "",
         state: dto.state?.trim() || "",
         postalCode: dto.postalCode?.trim() || "",
+        ...(dto.latitude === undefined || dto.longitude === undefined
+          ? {}
+          : { latitude: dto.latitude, longitude: dto.longitude }),
       },
     });
   }

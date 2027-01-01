@@ -43,6 +43,13 @@ interface CustomerAddress {
   line1: string;
   city: string;
   postalCode: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+}
+
+interface CurrentCoordinates {
+  latitude: number;
+  longitude: number;
 }
 
 interface UserSession {
@@ -141,6 +148,32 @@ function formatAddress(address: CustomerAddress): string {
   return [address.label ?? address.line1, address.city, address.postalCode]
     .filter(Boolean)
     .join(", ");
+}
+
+function getCurrentCoordinates(): Promise<CurrentCoordinates> {
+  if (!window.isSecureContext) {
+    return Promise.reject(new Error("Location access requires HTTPS or localhost."));
+  }
+  if (!navigator.geolocation) {
+    return Promise.reject(new Error("Your browser does not support location access."));
+  }
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve({ latitude: coords.latitude, longitude: coords.longitude }),
+      (error) => reject(new Error(
+        error.code === 1
+          ? "Location permission was denied. Allow location access in your browser and try again."
+          : error.code === 3
+            ? "Location request timed out. Try again."
+            : "Could not determine your location. Try again or enter your address manually.",
+      )),
+      { enableHighAccuracy: true, maximumAge: 60000, timeout: 15000 },
+    );
+  });
+}
+
+function formatCoordinates(coordinates: CurrentCoordinates): string {
+  return `Current location (${coordinates.latitude.toFixed(5)}, ${coordinates.longitude.toFixed(5)})`;
 }
 
 export default function Home() {
@@ -358,6 +391,10 @@ export default function Home() {
 
   async function changeRole(nextRole: Role) {
     if ((nextRole === "Customer" || nextRole === "Home Kitchen") && riderOnline && session?.activeRole === "RIDER") {
+      const confirmed = window.confirm(
+        `Switch to ${nextRole}? You will go offline as a rider and stop receiving delivery requests.`,
+      );
+      if (!confirmed) return;
       const wentOffline = await updateRiderOnline(false);
       if (!wentOffline) return;
       notify("Your rider status is now offline.");
@@ -536,9 +573,20 @@ export default function Home() {
               <button className="secondary" onClick={() => setShowWelcome(true)}>Sign in</button>
             )}
             {role === "Customer" && (
-              <button className="cart-button" onClick={() => setCartOpen(true)}>
-                Cart <b>{cartCount}</b>
-              </button>
+              <div className="customer-order-actions">
+                <button className="cart-button" onClick={() => setCartOpen(true)}>
+                  Cart <b>{cartCount}</b>
+                </button>
+                <button
+                  className={orderView === "orders" && !cartOpen ? "secondary order-history-button active" : "secondary order-history-button"}
+                  onClick={() => {
+                    setCartOpen(false);
+                    setOrderView("orders");
+                  }}
+                >
+                  My Orders
+                </button>
+              </div>
             )}
             <button className="icon-button" aria-label="Notifications" onClick={() => notify("No new notifications")}>Bell</button>
           </div>
@@ -916,7 +964,10 @@ function CartCheckout({
 }) {
   const [addressId, setAddressId] = useState(addresses[0]?.id ?? "");
   const [line1, setLine1] = useState("");
+  const [addressCoordinates, setAddressCoordinates] = useState<CurrentCoordinates | null>(null);
   const [addingAddress, setAddingAddress] = useState(addresses.length === 0);
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [locationMessage, setLocationMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [completedOrder, setCompletedOrder] = useState<{
@@ -941,6 +992,21 @@ function CartCheckout({
     } | null;
   } | null>(null);
   const [trackingError, setTrackingError] = useState("");
+
+  async function fetchAddressLocation() {
+    setLocationBusy(true);
+    setLocationMessage("");
+    try {
+      const coordinates = await getCurrentCoordinates();
+      setAddressCoordinates(coordinates);
+      setLine1(formatCoordinates(coordinates));
+      setLocationMessage("GPS pin added. Leave it unchanged to use the pin, or edit it to enter a manual address.");
+    } catch (cause) {
+      setLocationMessage(cause instanceof Error ? cause.message : "Could not fetch your location.");
+    } finally {
+      setLocationBusy(false);
+    }
+  }
 
   const cartQuote = useMemo(() => cart.reduce((quote, item) => {
     const quantity = item.quantity;
@@ -1004,6 +1070,7 @@ function CartCheckout({
         },
         body: JSON.stringify({
           line1: line1.trim(),
+          ...(addressCoordinates ?? {}),
         }),
       },
     );
@@ -1181,7 +1248,11 @@ function CartCheckout({
               <div className="panel-title"><h3>Delivery address</h3><button className="text-button" onClick={() => setAddingAddress(!addingAddress)}>{addingAddress ? "Choose saved" : "Add address"}</button></div>
               {addingAddress ? (
                 <div className="form-grid address-form">
-                  <label className="wide">Address<input required value={line1} onChange={(event) => setLine1(event.target.value)} placeholder="House, street, locality, city" /></label>
+                  <label className="wide">Address<input required value={line1} onChange={(event) => { setLine1(event.target.value); setAddressCoordinates(null); setLocationMessage(""); }} placeholder="House, street, locality, city" /></label>
+                  <button className="secondary" type="button" disabled={locationBusy || busy} onClick={() => void fetchAddressLocation()}>
+                    {locationBusy ? <span className="button-loading"><SevoraLoader size={22} />Fetching location...</span> : "Fetch my location"}
+                  </button>
+                  {locationMessage && <p className="settings-help" role="status">{locationMessage}</p>}
                   <p className="settings-help">Enter your delivery address. Delivery fees currently assume a 3 km trip.</p>
                 </div>
               ) : (
@@ -1258,6 +1329,9 @@ function CustomerView({
   const [selectedAddressId, setSelectedAddressId] = useState(addresses[0]?.id ?? "");
   const [showAddressForm, setShowAddressForm] = useState(addresses.length === 0);
   const [addressLine, setAddressLine] = useState("");
+  const [addressCoordinates, setAddressCoordinates] = useState<CurrentCoordinates | null>(null);
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [locationMessage, setLocationMessage] = useState("");
   const [scheduleDate, setScheduleDate] = useState(
     () => new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );
@@ -1469,10 +1543,26 @@ function CustomerView({
     return result;
   }
 
+  async function fetchDeliveryLocation() {
+    setLocationBusy(true);
+    setLocationMessage("");
+    try {
+      const coordinates = await getCurrentCoordinates();
+      setAddressCoordinates(coordinates);
+      setAddressLine(formatCoordinates(coordinates));
+      setLocationMessage("GPS pin added. Leave it unchanged to use the pin, or edit it to enter a manual address.");
+    } catch (cause) {
+      setLocationMessage(cause instanceof Error ? cause.message : "Could not fetch your location.");
+    } finally {
+      setLocationBusy(false);
+    }
+  }
+
   async function saveDeliveryAddress(): Promise<string> {
     if (!addressLine.trim()) throw new Error("Enter your delivery address.");
     const result = await postApi("/customers/addresses", {
       line1: addressLine.trim(),
+      ...(addressCoordinates ?? {}),
     });
     if (typeof result.id !== "string") throw new Error("Address was saved without an ID.");
     const address: CustomerAddress = {
@@ -1481,10 +1571,14 @@ function CustomerView({
       line1: typeof result.line1 === "string" ? result.line1 : addressLine.trim(),
       city: typeof result.city === "string" ? result.city : "",
       postalCode: typeof result.postalCode === "string" ? result.postalCode : "",
+      latitude: addressCoordinates?.latitude ?? null,
+      longitude: addressCoordinates?.longitude ?? null,
     };
     setAddresses((current) => [...current, address]);
     setSelectedAddressId(address.id);
     setShowAddressForm(false);
+    setAddressLine("");
+    setAddressCoordinates(null);
     return address.id;
   }
 
@@ -1604,7 +1698,6 @@ function CustomerView({
           ["scheduled", "Schedule an Order", "Choose a future delivery time", "02"],
           ["custom", "Create Your Own Meal", "Request a meal your way", "03"],
           ["group", "Group Order", "Invite others to order together", "04"],
-          ["orders", "My Orders", "Track deliveries and view delivery OTPs", "05"],
         ].map(([id, label, description, number]) => (
           <button
             key={id}
@@ -1785,7 +1878,11 @@ function CustomerView({
                   .catch((error: unknown) => setFeedback(error instanceof Error ? error.message : "Could not save address."))
                   .finally(() => setBusy(false));
               }}>
-                <label className="wide">Address<input required value={addressLine} onChange={(event) => setAddressLine(event.target.value)} placeholder="House, street, locality, city" /></label>
+                <label className="wide">Address<input required value={addressLine} onChange={(event) => { setAddressLine(event.target.value); setAddressCoordinates(null); setLocationMessage(""); }} placeholder="House, street, locality, city" /></label>
+                <button className="secondary" type="button" disabled={locationBusy || busy} onClick={() => void fetchDeliveryLocation()}>
+                  {locationBusy ? <span className="button-loading"><SevoraLoader size={22} />Fetching location...</span> : "Fetch my location"}
+                </button>
+                {locationMessage && <p className="settings-help" role="status">{locationMessage}</p>}
                 <p className="settings-help">Delivery fees currently assume a 3 km trip.</p>
                 <button className="secondary" type="submit" disabled={busy}>Save address</button>
               </form>

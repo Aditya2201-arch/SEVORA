@@ -56,11 +56,14 @@ button { cursor: pointer; }
 .topbar-context { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
 .eyebrow { margin: 0; color: var(--muted); font-size: 13px; }
 .top-actions { display: flex; gap: 8px; }
+.customer-order-actions { display: grid; gap: 6px; min-width: 124px; }
+.customer-order-actions > button { width: 100%; min-height: 38px; }
+.order-history-button.active { border-color: var(--green); background: var(--green-soft); color: var(--green); }
 .cart-button, .icon-button { min-height: 42px; border: 1px solid var(--line); border-radius: 10px; background: white; color: var(--ink); padding: 0 14px; }
 .cart-button b { margin-left: 7px; display: inline-grid; width: 22px; height: 22px; place-items: center; border-radius: 50%; background: var(--green); color: white; }
 .icon-button { width: 42px; padding: 0; font-size: 12px; }
 
-.section-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+.section-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
 .section-tabs button { display: flex; align-items: center; gap: 12px; min-height: 96px; border: 1px solid var(--line); border-radius: 14px; padding: 15px; background: white; color: var(--ink); text-align: left; }
 .section-tabs button.active { border-color: var(--green); background: var(--green-soft); box-shadow: 0 3px 12px rgba(31,41,35,.08); }
 .order-option-number { display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; border-radius: 11px; background: #f0f2ed; color: var(--green); font-size: 12px; font-weight: 800; }

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { getApiBaseUrl } from "./api-url";
 import { SevoraLoader } from "../components/SevoraLoader";
 
@@ -104,6 +104,8 @@ export function RiderView({
   const [manualLongitude, setManualLongitude] = useState("");
   const [currentPosition, setCurrentPosition] = useState<{ latitude: number; longitude: number; accuracyM: number | null } | null>(null);
   const [completedEarnings, setCompletedEarnings] = useState<number | null>(null);
+  const [notificationMessage, setNotificationMessage] = useState("");
+  const knownAvailableJobs = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!session || session.activeRole !== "RIDER") {
@@ -119,6 +121,26 @@ export function RiderView({
       setDashboard(result);
       setOnlineFromApi(result.rider?.online ?? false);
       setError("");
+
+      const currentJobs = result.availableJobs;
+      const newJobs = result.rider?.online
+        ? currentJobs.filter((job) => !knownAvailableJobs.current.has(job.id))
+        : [];
+      knownAvailableJobs.current = result.rider?.online
+        ? new Set(currentJobs.map((job) => job.id))
+        : new Set();
+      if (newJobs.length > 0) {
+        const job = newJobs[0];
+        const body = newJobs.length === 1
+          ? `Order ${job.id.slice(0, 8)} is available. Expected earnings: Rs ${(job.deliveryPaise / 100).toFixed(2)}.`
+          : `${newJobs.length} new deliveries are available to accept.`;
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+          new Notification("New SEVORA delivery", { body, tag: "sevora-new-deliveries" });
+          setNotificationMessage("");
+        } else {
+          setNotificationMessage(`${body} Allow browser notifications to receive alerts when this tab is in the background.`);
+        }
+      }
     };
 
     void loadDashboard().catch((cause: unknown) => {
@@ -134,6 +156,36 @@ export function RiderView({
       window.clearInterval(interval);
     };
   }, [refreshKey, session, setOnlineFromApi]);
+
+  async function enableRiderNotifications() {
+    if (typeof Notification === "undefined") {
+      setNotificationMessage("This browser does not support notifications. Keep the Rider tab open to see new deliveries.");
+      return;
+    }
+    if (Notification.permission === "granted") {
+      setNotificationMessage("");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setNotificationMessage("Browser notifications are blocked. Allow them in browser site settings to receive alerts.");
+      return;
+    }
+    try {
+      const permission = await Notification.requestPermission();
+      setNotificationMessage(permission === "granted"
+        ? ""
+        : "Browser notifications are off. Keep the Rider tab open to see new deliveries.");
+    } catch {
+      setNotificationMessage("Could not enable browser notifications. Keep the Rider tab open to see new deliveries.");
+    }
+  }
+
+  async function toggleAvailability() {
+    if (!online) {
+      await enableRiderNotifications();
+    }
+    setOnline(!online);
+  }
 
   useEffect(() => {
     if (!session || session.activeRole !== "RIDER" || !online) return;
@@ -253,7 +305,7 @@ export function RiderView({
           role="switch"
           aria-checked={online}
           aria-label="Rider availability"
-          onClick={() => setOnline(!online)}
+          onClick={() => void toggleAvailability()}
         >
           <span />
         </button>
@@ -266,6 +318,7 @@ export function RiderView({
       </div>
 
       {error && <p className="form-error" role="alert">{error}</p>}
+      {notificationMessage && <p className="form-feedback" role="status">{notificationMessage}</p>}
 
       <section className="panel delivery-card">
         <div className="panel-title">
